@@ -1,0 +1,239 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { compileScript } from '../dist/engine/compiler.js'
+import { Journal } from '../dist/engine/journal.js'
+import { executeScript } from '../dist/engine/runtime.js'
+
+const workspace = mkdtempSync(join(tmpdir(), 'dwf-test-'))
+mkdirSync(join(workspace, '.dsh-workflows'), { recursive: true })
+
+function compile(source, file = 'draft.dwf.ts') {
+  return compileScript(source, { file })
+}
+
+function runtimeInput(compiled, overrides = {}) {
+  const journal = overrides.journal ?? new Journal(join(workspace, `.dsh-workflows/journal-${Math.random().toString(16).slice(2)}.jsonl`))
+  const events = []
+  return {
+    events,
+    input: {
+      runId: 'dwfrun-test',
+      workspace,
+      scriptPath: 'draft.dwf.ts',
+      source: compiled.ok ? compiled.js : '',
+      schemas: compiled.ok ? compiled.schemas : {},
+      manifest: compiled.manifest,
+      journal,
+      signal: new AbortController().signal,
+      args: {},
+      maxConcurrency: 2,
+      onHoleWait: () => {},
+      host: overrides.host ?? {
+        ask: async ({ instructions }) => ({ text: `echo:${instructions}` }),
+        publishArtifact: async ({ id }) => ({ id, version: 1, bytes: 3 }),
+        emit: (event) => events.push(event),
+      },
+      ...(overrides.extra ?? {}),
+    },
+  }
+}
+
+test('compiles a facade-valid script and extracts the confirmation manifest', () => {
+  const result = compile(`
+interface Verdict {
+  /** How much it matters. */
+  severity: "low" | "high"
+  reason: string
+}
+phase("调研");
+const a = agent("调研员·A");
+const v = await a.ask<Verdict>("判断 A");
+phase("汇总");
+const r = await world.run("echo", ["hi"]);
+report({ a: v.severity }, "board1");
+artifact.board("board1", { key: "a", status: "a", columns: ["low", "high"] });
+return { exitCode: r.exitCode };
+`)
+  assert.equal(result.ok, true, JSON.stringify(result.diagnostics ?? []))
+  assert.deepEqual(
+    result.manifest.phases.map((p) => p.name),
+    ['调研', '汇总'],
+  )
+  assert.deepEqual(result.manifest.commands, ['echo'])
+  assert.deepEqual(result.manifest.agents, ['调研员·A'])
+  assert.deepEqual(
+    result.manifest.artifacts.map((a) => `${a.id}:${a.kind}`),
+    ['board1:board'],
+  )
+  assert.equal(Object.keys(result.schemas).length, 1)
+  assert.match(JSON.stringify(Object.values(result.schemas)[0]), /severity/)
+})
+
+test('reports diagnostics with user-facing line numbers and the draft file', () => {
+  const result = compile(`const cmd = "npm";
+const r = await world.run(cmd, ["test"]);
+`)
+  assert.equal(result.ok, false)
+  assert.ok(result.diagnostics.length > 0)
+  assert.equal(result.diagnostics[0].file, 'draft.dwf.ts')
+  assert.equal(result.diagnostics[0].line, 2)
+  assert.match(result.diagnostics.map((d) => d.message).join('\n'), /命令名必须是编译期字符串字面量/)
+})
+
+test('rejects non-deterministic primitives and forbidden globals', () => {
+  const result = compile(`const t = Date.now();
+const p = process.cwd();
+const r = Math.random();
+return { t, p, r };
+`)
+  assert.equal(result.ok, false)
+  const codes = new Set(result.diagnostics.map((d) => d.code))
+  assert.ok(codes.has('9002'))
+  assert.ok(codes.has('9003'))
+})
+
+test('runtime runs facade calls, records the journal and returns the value', async () => {
+  const compiled = compile(`
+phase("跑一条命令");
+log("开始");
+const res = await world.run("node", ["-e", "console.log('hello')"]);
+report({ code: res.exitCode });
+const who = agent("回答者");
+const answer = await who.ask("说点什么");
+return { code: res.exitCode, answer };
+`)
+  assert.equal(compiled.ok, true, JSON.stringify(compiled.diagnostics ?? []))
+  const { input, events } = runtimeInput(compiled)
+  const outcome = await executeScript(input)
+  assert.equal(outcome.error, undefined)
+  assert.deepEqual(JSON.parse(JSON.stringify(outcome.result)), { code: 0, answer: 'echo:说点什么' })
+  assert.ok(events.some((e) => e.type === 'phase' && e.name === '跑一条命令'))
+  assert.ok(events.some((e) => e.type === 'log' && e.line === '开始'))
+  assert.ok(events.some((e) => e.type === 'report'))
+})
+
+test('replay answers a second execution from the journal without calling the host again', async () => {
+  const compiled = compile(`
+phase("问一次");
+const a = agent("评审员");
+const first = await a.ask("同一个问题");
+const r = await world.run("node", ["-e", "console.log('x')"]);
+return { first, code: r.exitCode };
+`)
+  assert.equal(compiled.ok, true)
+  const journalPath = join(workspace, '.dsh-workflows', 'replay.jsonl')
+  const first = runtimeInput(compiled, { journal: new Journal(journalPath) })
+  const firstOutcome = await executeScript(first.input)
+  assert.equal(firstOutcome.error, undefined)
+
+  let asks = 0
+  const second = runtimeInput(compiled, {
+    journal: new Journal(journalPath),
+    host: {
+      ask: async () => {
+        asks++
+        return { text: 'should not be called' }
+      },
+      publishArtifact: async ({ id }) => ({ id, version: 1, bytes: 0 }),
+      emit: () => {},
+    },
+  })
+  second.input.journal.resetConsumption()
+  const secondOutcome = await executeScript(second.input)
+  assert.equal(asks, 0, 'replayed ask must not reach the host')
+  assert.deepEqual(JSON.parse(JSON.stringify(secondOutcome.result)), JSON.parse(JSON.stringify(firstOutcome.result)))
+})
+
+test('a run stops at an unfilled hole and reports the site', async () => {
+  const compiled = compile(`
+interface Plan { steps: string[] }
+phase("先看看");
+const a = agent("侦察员");
+const survey = await a.ask("列出目录");
+const plan = await hole<Plan>("决定步骤", \`盘点：\${survey}\`);
+return plan;
+`)
+  assert.equal(compiled.ok, true, JSON.stringify(compiled.diagnostics ?? []))
+  assert.equal(compiled.manifest.holes.length, 1)
+  assert.equal(compiled.manifest.holes[0].type, 'Plan')
+
+  const controller = new AbortController()
+  const waits = []
+  const { input } = runtimeInput(compiled, {
+    extra: {
+      signal: controller.signal,
+      onHoleWait: (hole) => {
+        waits.push(hole)
+        controller.abort()
+      },
+    },
+  })
+  const outcome = await executeScript(input)
+  assert.equal(waits.length, 1)
+  assert.equal(waits[0].name, '决定步骤')
+  assert.equal(waits[0].type, 'Plan')
+  assert.match(waits[0].prompt, /盘点：echo:列出目录/)
+  assert.ok(outcome.holeWait !== undefined || outcome.stopped === true)
+})
+
+test('splices a hole body into the effective script', async () => {
+  const { spliceHoleSource } = await import('../dist/engine/service.js')
+  const source = `interface Plan { steps: string[] }\nconst survey = 1;\nconst plan = await hole<Plan>("决定步骤", \`盘点：\${survey}\`);\nreturn plan;`
+  const spliced = spliceHoleSource(source, '决定步骤', 'return { steps: [] };')
+  assert.ok(spliced.includes('async () => {'))
+  assert.ok(spliced.includes('return { steps: [] };'))
+  assert.ok(spliced.includes('`盘点：${survey}`'))
+  // The grown script still compiles.
+  const grown = compile(spliced)
+  assert.equal(grown.ok, true, JSON.stringify(grown.diagnostics ?? []))
+})
+
+test('rejects duplicate literal subagent names and alias calls', () => {
+  const result = compile(`
+const items = ["a", "b"];
+items.map((i) => agent("judge").ask("x" + i));
+items.map((i) => agent("judge").ask("y" + i));
+const f = future;
+await f(async () => 1);
+return items.length;
+`)
+  assert.equal(result.ok, false)
+  const messages = result.diagnostics.map((d) => `${d.code}:${d.message}`).join('\n')
+  assert.match(messages, /9001/)
+  assert.match(messages, /9007/)
+})
+
+test('artifact content publish copies bytes through the host adapter', async () => {
+  const compiled = compile(`
+phase("发布");
+artifact.markdown("report", "# hi", { title: "报告", primary: true });
+return { ok: true };
+`)
+  assert.equal(compiled.ok, true, JSON.stringify(compiled.diagnostics ?? []))
+  const published = []
+  const { input, events } = runtimeInput(compiled)
+  input.host.publishArtifact = async ({ id, kind, content }) => {
+    published.push({ id, kind, content })
+    return { id, version: 1, bytes: Buffer.byteLength(String(content)) }
+  }
+  const outcome = await executeScript(input)
+  assert.equal(outcome.error, undefined)
+  assert.equal(published.length, 1)
+  assert.equal(published[0].content, '# hi')
+  assert.ok(events.some((e) => e.type === 'artifact' && e.summary.primary === true))
+})
+
+test('style: banned declare/import/export produce diagnostics', () => {
+  const result = compile(`import fs from "node:fs";
+declare const x: number;
+export const y = 1;
+return { x, y };
+`)
+  assert.equal(result.ok, false)
+  const codes = new Set(result.diagnostics.map((d) => d.code))
+  assert.ok(codes.has('9009'))
+  assert.ok(codes.has('9010'))
+})

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Dynamic workflow">
+  <defs>
+    <linearGradient id="dwf-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2f6df6"/>
+      <stop offset="1" stop-color="#7b3fe4"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="15" fill="url(#dwf-bg)"/>
+  <g fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M18 20h8M18 44h8M38 32h8" opacity="0.85"/>
+    <path d="M26 20c8 0 4 12 12 12M26 44c8 0 4-12 12-12" opacity="0.85"/>
+    <circle cx="18" cy="20" r="5"/>
+    <circle cx="18" cy="44" r="5"/>
+    <circle cx="46" cy="32" r="6"/>
+  </g>
+  <path d="M43 29l6 3.4-6 3.4z" fill="#ffffff"/>
+</svg>

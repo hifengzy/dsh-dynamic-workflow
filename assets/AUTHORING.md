@@ -1,0 +1,102 @@
+# 动态工作流：作者合约（Authoring contract）
+
+> 本文件随引擎同源分发，是「写脚本之前必须先加载」的唯一权威依据（对应 PRD FR-301 / FR-501）。
+> 引擎用编号引用本文件：`AUTHORING §n`。加载动作本身由工具 `load_workflow_authoring` 完成。
+
+## §1 什么时候该用工作流
+
+只在用户**显式点名**时用：`/workflow <需求>`，或自然语言里把 workflow／工作流点名为手段。
+
+- 用户说「帮我调研这三个 CLI」→ 不用工作流，直接做。
+- 用户说「**用工作流**帮我调研这三个 CLI」→ 用工作流；此后只讨论脚本怎么设计，不再讨论要不要用。
+
+适合：任务能拆成**彼此独立的叶子**、需要并发与汇总、需要「用命令判定而不是问模型」的门控、或需要一份可审计的报告。
+不适合：单点问答、一两步委托、必须靠人实时决策的对话。
+
+## §2 设计拓扑（决定脚本长什么样）
+
+1. **独立 vs 校准**：各自独立的条目 → 每个条目一个子代理并行（在 `map` 里 `agent(...)`）；需要统一口径的打分／排序 → 一个子代理按 FIFO 串行问（`const judge = agent("评委")` 之后多次 `ask`）。
+2. **名字就是身份**：非空名字同时是面板上的卡片名与修订缓存的键。用用户语言命名（「调研员·Claude Code」「独立审读员」），不要 `reviewer_2`／`节点3`；名字在 run 内唯一，字面量重复是编译错误。
+3. **换人审读**：计划或草稿写完后，交给一个全程没见过过程的**新**子代理挑刺；问「会坏在哪」而不是「好不好」。
+4. **门控用命令**：凡是构建、测试、证明检查器能裁决的，用 `world.run` 跑并把退出码当值分支；不要问子代理「测试过了吗」再相信它。命令名必须是字面量，路径与旗标放进 args 数组。
+5. **有界**：每个循环必须有轮次上限。
+6. **先 grep 后扇出**：`files.grep` 定位再派子代理；caps 是**拒绝**而非截断，宽 glob 会直接失败。
+
+## §3 facade 速查（完整声明见包内 `assets/facade.d.ts`）
+
+| 成员 | 作用 | 关键约束 |
+| --- | --- | --- |
+| `agent(name?, persona?)` | 创建子代理（新会话） | 名字 run 内唯一；persona 创建时冻结 |
+| `.ask<T>(text)` | 一次叶子任务，返回 `Node<T>` | 带 `T` 时按脚本内 `interface` 校验；JSDoc 即字段描述 |
+| `phase("…")` | 阶段标注，确认窗的节点 | 非空字面量、独立语句、每个 phase 至少一个 ask/world.run |
+| `hole<T>("…", prompt)` | 运行中向作者要一段代码 | 显式 `T`、名字唯一、被 await、不在扇出回调内 |
+| `world.run(cmd, args, opts)` | 真实命令门控 | 命令名必须是字面量；非零退出码是**值**；默认超时 300s |
+| `files.glob/read/grep` | 只读工作区视图 | 结果被记录并在重放时复用；超 cap 拒绝 |
+| `git.changedFiles/diff/status/log` | 只读 git 视图 | 非仓库时可捕获拒绝；用 `try/catch` 回退到 files |
+| `report(item, tag?)` | 随运行发布的中间结果 | JSON 可序列化；`tag` 指向已声明的 preset |
+| `artifact.file/markdown` | 发布用户保留的产物 | 异步、可 catch 拒绝、发布即生效、同一 id 递增版本 |
+| `artifact.chart/table/metrics/board` | 声明仪表盘（report 驱动） | 顶层声明一次；一个 id 一种 kind |
+| `log("…")` | 面向用户的叙述行 | 无副作用、不进数据面 |
+| `channel` / `future` | 流式并发原语 | 生产侧必须在 `finally` 里 `close()`，否则 `ChannelDeadlock` |
+| `args` / `run.id` / `run.resumedFrom` | 入参与运行身份 | `run.id` 不得进 ask 文本、persona、world 参数（它们是缓存键） |
+
+## §4 写作规则（违反即编译诊断）
+
+- 禁 `import` / `export` / `declare`；结果类型用普通 `interface` / `type`。
+- 禁 `process`、`fetch`、`fs`、`Date.now()`、`Math.random()`、`new Date()`：可重放的 run 不能有不确定源。
+- `world.run` 命令名、`phase` 名、`hole` 名、artifact id、`report` tag、`model()` 实参必须是**编译期字符串字面量**。
+- `channel` / `future` / `.send` / `.close` 必须直接调用，不得存入变量（诊断 9001）。
+- 每个 phase 至少含一次 `ask` 或 `world.run`；纯脚本逻辑折进相邻 phase；开头的 setup 与结尾的 `return` 不开 phase。
+- 至多一个 artifact 带 `primary: true`。
+- 诊断格式 `{文件}:{行}:{列} {消息}`；收到诊断后**编辑该草稿文件**，再以 `path` 重新提交，不要重发内联全文。
+
+## §5 报告形状
+
+最终 `return` 用四字段报告（模型面）；用户保留的产物走 `artifact.*`（用户面）。
+
+```ts
+interface Finding {
+  /** 工作区相对路径，带行号时写成 "src/a.ts:42"。 */
+  where: string
+  /** 一句话：哪里有问题，或发现了什么。 */
+  what: string
+  /** 证据：读过的行，或证明它的命令与输出。 */
+  evidence: string
+  /** 独立子代理或确定性检查确认过 = verified。 */
+  status: "verified" | "unconfirmed"
+  /** 只有数据丢失、崩溃或错误结果才用 high。 */
+  severity: "low" | "medium" | "high"
+}
+interface WorkflowReport {
+  /** 两三句话回答用户问的问题。 */
+  conclusion: string
+  findings: Finding[]
+  /** 这次实际核查了什么、怎么核查的。 */
+  verified: string[]
+  /** 没看哪里、为什么——「没找到」与「没去找」的区别。 */
+  notCovered: string[]
+}
+```
+
+## §6 工具面
+
+| 工具 | 用途 |
+| --- | --- |
+| `load_workflow_authoring` | 加载本合约（未加载时其余创作工具拒绝执行） |
+| `create_workflow` | 提交脚本（`script` 或 `path`），编译 → 确认 → 后台运行 |
+| `confirm_workflow` | 对话式确认：批准或取消一个待确认的运行 |
+| `get_workflow_run` | 即时快照：状态、phase、日志、条目、产物、待填洞 |
+| `list_workflow_runs` | 本项目全部运行 |
+| `fill_workflow_hole` | 为等待中的洞补一段代码体，同一 run 继续 |
+| `resume_workflow_run` | 原样重放恢复一个 stopped 的 run |
+| `stop_workflow_run` | 停止运行 |
+
+**流程**：`/workflow` → 加载本合约 → 设计拓扑 → `create_workflow` → 编译诊断循环（编辑草稿 + `path` 重提）→ 确认窗 → 后台运行 → 运行中补洞／完成通知。
+
+## §7 反模式
+
+- 把 `agent()` 提到循环外再 `map`，以为会并行：实际是 FIFO 串行队列。只有需要「校准」时才这样做，并且要说明理由。
+- 用 `Promise.all` 给两个阶段设 barrier 而下一步并不需要全部结果：并发槽位被最慢的一项占住。只在真正需要全量时 join，并写注释说明原因。
+- 把发现攒进数组等 `return`：run 中途失败就全丢。落地即 `report`。
+- 在 ask 文本里插值可调常量（阈值、轮数）：改它会让该 ask 与全部下游缓存失效，改放在控制流里。
+- 让子代理「自己判断测试是否通过」：用 `world.run` 的退出码。

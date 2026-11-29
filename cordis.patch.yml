@@ -1,0 +1,8 @@
+# Dynamic workflow engine for DeepSeek Harness.
+#
+# One Host row carries the whole feature: the /workflow slash command, the
+# authoring-contract tool, the authoring tools that compile and run scripts,
+# and the runtime that fans out real subagent sessions.
+- insert:
+    - id: dynamic-workflow
+      name: 'dsh-plugin-dynamic-workflow'

@@ -1,0 +1,644 @@
+/**
+ * Workflow service: owns runs, drafts, confirmations and the background
+ * execution of scripts.
+ *
+ * The service is host-agnostic: everything that touches DSH (spawning a
+ * subagent, publishing bytes, notifying an owner session) goes through the
+ * adapter interface. That keeps the engine testable with plain Node.
+ */
+
+import { existsSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { createHash } from 'node:crypto'
+import { compileScript, spliceHole } from './compiler.js'
+import { Journal } from './journal.js'
+import { executeScript, holeId } from './runtime.js'
+import type { AskRequest, AskResponse, RunEvent } from './runtime.js'
+import {
+  ARTIFACT_FILE_CAP,
+  ARTIFACT_MARKDOWN_CAP,
+  ROOT_DIR,
+  RunFiles,
+  newConfirmationId,
+  newRunId,
+  ensureRoot,
+  listRunIds,
+  snapshotOf,
+  writeDraft,
+} from './store.js'
+import type { RunStateFile } from './store.js'
+import type {
+  ArtifactDecl,
+  ArtifactSummary,
+  ConfirmationPayload,
+  Diagnostic,
+  PendingHole,
+  RunNotice,
+  RunSnapshot,
+  RunStatus,
+  ScriptManifest,
+  StopReason,
+} from './types.js'
+import { resolveInside } from './world.js'
+
+export interface HostAdapter {
+  ask(owner: unknown, request: AskRequest): Promise<AskResponse>
+  notify(owner: unknown, notice: RunNotice): void
+  /** Optional live progress channel (job output / panel); no-op when absent. */
+  progress?(runId: string, kind: 'log' | 'phase' | 'report', text: string): void
+}
+
+export interface PrepareInput {
+  owner: unknown
+  workspace: string
+  name?: string
+  script?: string
+  path?: string
+  args?: Record<string, unknown>
+  maxConcurrency?: number
+  subagentModel?: string
+}
+
+export type PrepareResult =
+  | { status: 'compile_failed'; diagnostics: Diagnostic[]; draftPath: string; message: string }
+  | { status: 'awaiting_confirmation'; payload: ConfirmationPayload; draftPath: string }
+
+export interface ConfirmResult {
+  status: 'started'
+  runId: string
+  name: string
+  scriptPath: string
+  jobId?: string
+  phaseCount: number
+  commands: string[]
+  message: string
+}
+
+interface LiveExecution {
+  abort: AbortController
+  done: Promise<void>
+}
+
+interface RunRecord {
+  workspace: string
+  files: RunFiles
+  state: RunStateFile
+  journal: Journal
+  owner: unknown
+  execution?: LiveExecution
+  logs: string[]
+  reports: unknown[]
+  artifacts: ArtifactSummary[]
+  presets: Map<string, { kind: ArtifactDecl['kind']; spec: unknown }>
+  pendingHoles: PendingHole[]
+  agents: Map<string, 'idle' | 'busy' | 'done'>
+  currentPhase?: string
+  result?: unknown
+  cacheHits: number
+  cacheMisses: number
+  settledNotice?: RunNotice
+}
+
+interface PendingConfirmation {
+  payload: ConfirmationPayload
+  record: Omit<RunRecord, 'execution'>
+  expiresAt: number
+}
+
+const CONFIRMATION_TTL_MS = 30 * 60 * 1000
+
+export class WorkflowService {
+  private readonly runs = new Map<string, RunRecord>()
+  private readonly confirmations = new Map<string, PendingConfirmation>()
+  private readonly adapters = new Map<string, LiveExecution>()
+  private readonly settleWaiters = new Map<string, Array<(notice: RunNotice) => void>>()
+  private readonly settled = new Map<string, RunNotice>()
+
+  constructor(private readonly host: HostAdapter) {}
+
+  /** Drop a run's live handle without touching its files (plugin unload). */
+  dispose(): void {
+    for (const record of this.runs.values()) {
+      record.execution?.abort.abort()
+      if (record.state.status === 'running') {
+        record.state.status = 'stopped'
+        record.state.stopReason = 'interrupted'
+        record.state.finishedAt = new Date().toISOString()
+        void record.files.writeState(record.state)
+      }
+    }
+    this.runs.clear()
+    this.confirmations.clear()
+  }
+
+  // -------------------------------------------------------------------------
+  // CreateWorkflow
+  // -------------------------------------------------------------------------
+  async prepare(input: PrepareInput): Promise<PrepareResult> {
+    if ((input.script === undefined) === (input.path === undefined)) {
+      throw new Error('script 与 path 必须恰好传一个')
+    }
+    const name = (input.name ?? '').trim() === '' ? 'workflow' : String(input.name).trim()
+    const workspace = input.workspace
+    await ensureRoot(workspace)
+
+    let draftPath: string
+    let source: string
+    if (input.script !== undefined) {
+      source = input.script
+      draftPath = await writeDraft(workspace, name, source)
+    } else {
+      const absolute = resolveInside(workspace, String(input.path))
+      if (!existsSync(absolute)) throw new Error(`找不到脚本文件：${input.path}`)
+      source = await readFile(absolute, 'utf8')
+      draftPath = absolute.startsWith(workspace) ? absolute.slice(workspace.length + 1) : absolute
+      // A path submission becomes this run's draft identity as-is.
+      draftPath = absolute.slice(workspace.length + 1)
+    }
+
+    const compiled = compileScript(source, { file: draftPath })
+    if (!compiled.ok) {
+      return {
+        status: 'compile_failed',
+        diagnostics: compiled.diagnostics,
+        draftPath,
+        message:
+          '编译失败，**未运行任何东西**。修复方式：编辑上面列出的草稿文件，然后以 path 重新提交同一文件；不要重发内联全文。',
+      }
+    }
+
+    const runId = newRunId()
+    const files = new RunFiles(workspace, runId)
+    await files.ensure()
+    await files.writeEffectiveScript(source)
+    const confirmedAt = new Date()
+    const payload: ConfirmationPayload = {
+      confirmationId: newConfirmationId(),
+      status: 'awaiting_confirmation',
+      runName: name,
+      draftPath,
+      script: source,
+      manifest: compiled.manifest,
+      expiresAt: new Date(confirmedAt.getTime() + CONFIRMATION_TTL_MS).toISOString(),
+    }
+    if (input.maxConcurrency !== undefined) payload.maxConcurrency = input.maxConcurrency
+    if (input.subagentModel !== undefined) payload.subagentModel = input.subagentModel
+
+    const state: RunStateFile = {
+      runId,
+      name,
+      status: 'running',
+      scriptPath: draftPath,
+      startedAt: confirmedAt.toISOString(),
+      maxConcurrency: normalizeConcurrency(input.maxConcurrency),
+      args: input.args ?? {},
+      scriptText: source,
+      schemas: compiled.schemas,
+      manifest: compiled.manifest,
+    }
+    if (input.subagentModel !== undefined) state.subagentModel = input.subagentModel
+
+    const record: Omit<RunRecord, 'execution'> = {
+      workspace,
+      files,
+      state,
+      journal: files.journal(),
+      owner: input.owner,
+      logs: [],
+      reports: [],
+      artifacts: [],
+      presets: new Map(),
+      pendingHoles: [],
+      agents: new Map(),
+      cacheHits: 0,
+      cacheMisses: 0,
+    }
+    this.confirmations.set(payload.confirmationId, {
+      payload,
+      record,
+      expiresAt: confirmedAt.getTime() + CONFIRMATION_TTL_MS,
+    })
+    return { status: 'awaiting_confirmation', payload, draftPath }
+  }
+
+  /** Approve a prepared run and start it in the background. */
+  async approve(confirmationId: string): Promise<ConfirmResult> {
+    const pending = this.confirmations.get(confirmationId)
+    if (pending === undefined) throw new Error(`确认已失效或已被使用：${confirmationId}`)
+    this.confirmations.delete(confirmationId)
+    const record: RunRecord = { ...pending.record }
+    await record.files.writeState(record.state)
+    this.runs.set(record.state.runId, record)
+    void this.launch(record)
+    return {
+      status: 'started',
+      runId: record.state.runId,
+      name: record.state.name,
+      scriptPath: record.state.scriptPath,
+      phaseCount: record.state.manifest.phases.length,
+      commands: record.state.manifest.commands,
+      message: '已批准，运行已在后台启动。完成会自动通知，无需轮询。',
+    }
+  }
+
+  reject(confirmationId: string): { status: 'rejected'; message: string } {
+    const pending = this.confirmations.get(confirmationId)
+    if (pending === undefined) return { status: 'rejected', message: '该确认已失效或已处理；未创建任何运行。' }
+    this.confirmations.delete(confirmationId)
+    return {
+      status: 'rejected',
+      message: `已取消，未创建任何运行。草稿保留在 ${pending.payload.draftPath}，可编辑后重新提交。`,
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // lifecycle
+  // -------------------------------------------------------------------------
+  private async launch(record: RunRecord): Promise<void> {
+    const abort = new AbortController()
+    record.journal.resetConsumption()
+    const done = (async () => {
+      const outcome = await executeScript({
+        runId: record.state.runId,
+        workspace: record.workspace,
+        scriptPath: record.state.scriptPath,
+        source: record.state.scriptText,
+        schemas: record.state.schemas,
+        manifest: record.state.manifest,
+        journal: record.journal,
+        signal: abort.signal,
+        args: record.state.args,
+        maxConcurrency: record.state.maxConcurrency,
+        onHoleWait: (hole) => {
+          if (!record.pendingHoles.some((h) => h.holeId === hole.holeId)) record.pendingHoles.push(hole)
+        },
+        host: {
+          ask: async (request) => this.host.ask(record.owner, request),
+          publishArtifact: async (request) => this.publish(record, request),
+          emit: (event) => this.emit(record, event),
+        },
+      })
+
+      if (outcome.stopped) {
+        if (record.state.status === 'running') {
+          record.state.status = 'stopped'
+          record.state.stopReason = record.state.stopReason ?? 'user'
+        }
+      } else if (outcome.holeWait !== undefined) {
+        // Still running: the branch waits for FillWorkflowHole. Nothing settles.
+        record.state.status = 'running'
+      } else if (outcome.error !== undefined) {
+        record.state.status = 'errored'
+        record.state.error = outcome.error
+      } else {
+        record.state.status = 'completed'
+        record.result = outcome.result
+      }
+
+      if (record.state.status !== 'running') {
+        record.state.finishedAt = new Date().toISOString()
+        await record.files.writeState(record.state)
+        const notice = this.buildNotice(record)
+        record.settledNotice = notice
+        this.settled.set(record.state.runId, notice)
+        for (const waiter of this.settleWaiters.get(record.state.runId) ?? []) waiter(notice)
+        this.settleWaiters.delete(record.state.runId)
+        this.host.notify(record.owner, notice)
+      }
+    })()
+
+    record.execution = { abort, done }
+    this.adapters.set(record.state.runId, record.execution)
+    await done
+    this.adapters.delete(record.state.runId)
+    record.execution = undefined
+  }
+
+  private emit(record: RunRecord, event: RunEvent): void {
+    switch (event.type) {
+      case 'log':
+        record.logs.push(event.line)
+        this.host.progress?.(record.state.runId, 'log', event.line)
+        break
+      case 'phase':
+        record.currentPhase = event.name
+        for (const [name, state] of record.agents) if (state === 'busy') record.agents.set(name, 'idle')
+        this.host.progress?.(record.state.runId, 'phase', event.name)
+        break
+      case 'report':
+        record.reports.push(event.item)
+        this.host.progress?.(record.state.runId, 'report', safeStringify(event.item))
+        break
+      case 'agent':
+        record.agents.set(event.name, event.state === 'busy' ? 'busy' : event.state === 'done' ? 'done' : 'idle')
+        break
+      case 'artifact': {
+        const index = record.artifacts.findIndex((a) => a.id === event.summary.id)
+        if (index >= 0) record.artifacts[index] = event.summary
+        else record.artifacts.push(event.summary)
+        void record.files.writeState(record.state)
+        break
+      }
+      case 'preset':
+        record.presets.set(event.id, { kind: event.kind, spec: event.spec })
+        break
+      case 'hole/wait':
+        if (!record.pendingHoles.some((h) => h.holeId === event.hole.holeId)) record.pendingHoles.push(event.hole)
+        void record.files.writeState(record.state)
+        break
+    }
+  }
+
+  private async publish(
+    record: RunRecord,
+    request: { runId: string; id: string; kind: 'file' | 'markdown'; path?: string; content?: string; opts?: { title?: string; description?: string; primary?: boolean; contentType?: string } },
+  ): Promise<{ id: string; version: number; bytes: number }> {
+    const previous = record.artifacts.find((a) => a.id === request.id)
+    const version = (previous?.version ?? 0) + 1
+    const result =
+      request.kind === 'file'
+        ? await record.files.publishFile(record.workspace, request.id, version, String(request.path))
+        : await record.files.publishMarkdown(request.id, version, String(request.content ?? ''))
+    return { id: request.id, version, bytes: result.bytes }
+  }
+
+  // -------------------------------------------------------------------------
+  // reads
+  // -------------------------------------------------------------------------
+  async snapshot(workspace: string, runId: string): Promise<RunSnapshot | undefined> {
+    const live = this.runs.get(runId)
+    if (live !== undefined) {
+      const snapshot = snapshotOf(live.state, live.journal.all())
+      snapshot.pendingHoles = [...live.pendingHoles]
+      snapshot.agents = [...live.agents.entries()].map(([name, state]) => ({ name, state }))
+      snapshot.logs = live.logs.slice(-200)
+      snapshot.reports = [...live.reports]
+      snapshot.artifacts = [...live.artifacts]
+      if (live.currentPhase !== undefined) snapshot.currentPhase = live.currentPhase
+      if (typeof live.result !== 'undefined') snapshot.result = live.result
+      return snapshot
+    }
+    const files = new RunFiles(workspace, runId)
+    const state = await files.readState()
+    if (state === undefined) return undefined
+    return snapshotOf(state, files.journal().all())
+  }
+
+  async list(workspace: string): Promise<RunSnapshot[]> {
+    const ids = await listRunIds(workspace)
+    const out: RunSnapshot[] = []
+    for (const id of ids.sort()) {
+      const snapshot = await this.snapshot(workspace, id)
+      if (snapshot !== undefined) out.push(snapshot)
+    }
+    return out.sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1))
+  }
+
+  get(runId: string): RunRecord | undefined {
+    return this.runs.get(runId)
+  }
+
+  /** Bring a run that exists on disk back into memory (after a restart). */
+  async load(workspace: string, runId: string, owner: unknown): Promise<RunRecord | undefined> {
+    const existing = this.runs.get(runId)
+    if (existing !== undefined) return existing
+    const files = new RunFiles(workspace, runId)
+    const state = await files.readState()
+    if (state === undefined) return undefined
+    const record: RunRecord = {
+      workspace,
+      files,
+      state,
+      journal: files.journal(),
+      owner,
+      logs: [],
+      reports: [],
+      artifacts: [],
+      presets: new Map(),
+      pendingHoles: [],
+      agents: new Map(),
+      cacheHits: 0,
+      cacheMisses: 0,
+    }
+    this.runs.set(runId, record)
+    return record
+  }
+
+  /** Runs recovered from disk after a restart are interrupted, not running. */
+  async recover(workspace: string): Promise<void> {
+    for (const runId of await listRunIds(workspace)) {
+      const files = new RunFiles(workspace, runId)
+      const state = await files.readState()
+      if (state === undefined) continue
+      if (state.status === 'running') {
+        state.status = 'stopped'
+        state.stopReason = 'interrupted'
+        state.finishedAt = new Date().toISOString()
+        await files.writeState(state)
+      }
+    }
+  }
+
+  /** Resolves with the terminal notice; used to tie a background job to a run. */
+  async waitForSettle(runId: string): Promise<RunNotice> {
+    const already = this.settled.get(runId)
+    if (already !== undefined) return already
+    return await new Promise<RunNotice>((resolve) => {
+      const list = this.settleWaiters.get(runId) ?? []
+      list.push(resolve)
+      this.settleWaiters.set(runId, list)
+    })
+  }
+
+  // -------------------------------------------------------------------------
+  // mid-run interaction
+  // -------------------------------------------------------------------------
+  async fillHole(input: { runId: string; holeId: string; owner: unknown; script?: string; path?: string }): Promise<{
+    status: 'filled'
+    runId: string
+    draftPath: string
+    addedPhases: string[]
+    message: string
+  } | { status: 'compile_failed'; diagnostics: Diagnostic[]; fillPath: string; message: string }> {
+    const record = this.runs.get(input.runId)
+    if (record === undefined) {
+      const files = new RunFiles('.', input.runId)
+      void files
+      throw new Error(`hole_not_waiting：run ${input.runId} 不在运行中，或不在这个洞上等待`)
+    }
+    if (record.state.status !== 'running') {
+      throw new Error(`hole_not_waiting：run ${input.runId} 的状态是 ${record.state.status}；先 resume 再补洞`)
+    }
+    const pending = record.pendingHoles.find((h) => h.holeId === input.holeId)
+    if (pending === undefined) {
+      throw new Error(`hole_not_waiting：${input.holeId} 不在等待中（已填充、尚未到达或 id 未知）`)
+    }
+    if ((input.script === undefined) === (input.path === undefined)) throw new Error('script 与 path 必须恰好传一个')
+
+    const body = input.script ?? (await readFile(resolveInside(record.workspace, String(input.path)), 'utf8'))
+    const decl = record.state.manifest.holes.find((h) => h.name === pending.name)
+    if (decl === undefined) throw new Error(`找不到洞「${pending.name}」在脚本中的位置`)
+    const fillPath = `${ROOT_DIR}/runs/${input.runId}/fills/${holeId(pending.name)}.ts`
+    const absoluteFill = join(record.workspace, fillPath)
+    const { mkdir, writeFile } = await import('node:fs/promises')
+    await mkdir(join(record.workspace, ROOT_DIR, 'runs', input.runId, 'fills'), { recursive: true }).catch(() => undefined)
+    await writeFile(absoluteFill, body, 'utf8').catch(() => undefined)
+
+    // Anchor: the hole's closing paren in the *effective* script. Finds the call
+    // again rather than trusting a remembered offset, so chained fills work.
+    const spliced = spliceHoleSource(record.state.scriptText, pending.name, body)
+    if (spliced === undefined) throw new Error(`无法在生效脚本中定位洞「${pending.name}」`)
+
+    const compiled = compileScript(spliced, { file: record.state.scriptPath })
+    if (!compiled.ok) {
+      return {
+        status: 'compile_failed',
+        diagnostics: compiled.diagnostics.map((d) => ({ ...d, file: fillPath })),
+        fillPath,
+        message: '补洞体编译失败，**未拼接任何内容**，洞仍在等待。请编辑该 fill 文件后以 path 重新提交。',
+      }
+    }
+
+    const addedPhases = compiled.manifest.phases.map((p) => p.name).filter((name) => !record.state.manifest.phases.some((p) => p.name === name))
+    record.state.scriptText = spliced
+    record.state.schemas = compiled.schemas
+    record.state.manifest = mergeManifest(record.state.manifest, compiled.manifest)
+    record.pendingHoles = record.pendingHoles.filter((h) => h.holeId !== input.holeId)
+    await record.files.writeEffectiveScript(spliced)
+    await writeFile(join(record.workspace, record.state.scriptPath), spliced, 'utf8')
+    record.journal.append('hole/fill', input.holeId, { name: pending.name, filled: true })
+    await record.files.writeState(record.state)
+
+    // Restart the same run against the grown script: run id and journal stay,
+    // every settled step replays from the journal at zero model cost.
+    record.execution?.abort.abort()
+    if (record.execution !== undefined) await record.execution.done
+    void this.launch(record)
+    return {
+      status: 'filled',
+      runId: input.runId,
+      draftPath: record.state.scriptPath,
+      addedPhases,
+      message: `已补洞，同一 run（${input.runId}）继续执行；草稿已改写为生效脚本。`,
+    }
+  }
+
+  async resume(input: { runId: string; owner: unknown; workspace?: string }): Promise<{ status: 'resumed'; runId: string; message: string }> {
+    let record = this.runs.get(input.runId)
+    if (record === undefined && input.workspace !== undefined) {
+      record = await this.load(input.workspace, input.runId, input.owner)
+    }
+    if (record === undefined) {
+      throw new Error(`找不到 run ${input.runId}；先用 list_workflow_runs 确认它属于哪个工作区`)
+    }
+    if (record.state.status === 'completed') throw new Error('completed 的 run 没有可恢复的内容；需要追加阶段请用 amend（第二版）')
+    if (record.state.status === 'errored') {
+      throw new Error(`errored 的 run 拒绝 resume：脚本文件 ${record.state.scriptPath} 未改的话会以同样方式失败`)
+    }
+    if (record.state.status === 'running') return { status: 'resumed', runId: input.runId, message: '该 run 仍在运行中，无需 resume。' }
+    if (record.state.status !== 'stopped') throw new Error(`状态 ${record.state.status} 不支持 resume`)
+    record.state.status = 'running'
+    delete record.state.stopReason
+    delete record.state.finishedAt
+    record.state.startedAt = new Date().toISOString()
+    await record.files.writeState(record.state)
+    void this.launch(record)
+    return { status: 'resumed', runId: input.runId, message: '已按 journal 重放并继续运行；完成会自动通知，无需轮询。' }
+  }
+
+  async stop(input: { runId: string; reason?: StopReason }): Promise<{ status: 'stopped'; runId: string; message: string }> {
+    const record = this.runs.get(input.runId)
+    if (record === undefined) throw new Error(`run ${input.runId} 不在运行中`)
+    if (record.state.status !== 'running') return { status: 'stopped', runId: input.runId, message: `该 run 已是 ${record.state.status}，无需停止。` }
+    record.state.stopReason = input.reason ?? 'model'
+    record.execution?.abort.abort()
+    if (record.execution !== undefined) await record.execution.done
+    if (record.state.status === 'running') {
+      record.state.status = 'stopped'
+      record.state.finishedAt = new Date().toISOString()
+      await record.files.writeState(record.state)
+      const notice = this.buildNotice(record)
+      this.settled.set(record.state.runId, notice)
+      for (const waiter of this.settleWaiters.get(record.state.runId) ?? []) waiter(notice)
+      this.settleWaiters.delete(record.state.runId)
+      this.host.notify(record.owner, notice)
+    }
+    return { status: 'stopped', runId: input.runId, message: '已停止；可用 resume 原样续跑。' }
+  }
+
+  buildNotice(record: RunRecord): RunNotice {
+    const notice: RunNotice = {
+      runId: record.state.runId,
+      name: record.state.name,
+      status: record.state.status,
+      reportedItems: [...record.reports],
+      artifacts: [...record.artifacts],
+      scriptPath: record.state.scriptPath,
+      finishedAt: record.state.finishedAt ?? new Date().toISOString(),
+    }
+    if (record.state.stopReason !== undefined) notice.stopReason = record.state.stopReason
+    if (record.state.error !== undefined) notice.error = record.state.error
+    if (typeof record.result !== 'undefined') notice.result = record.result
+    if (record.state.resumedFrom !== undefined) notice.resumedFrom = record.state.resumedFrom
+    return notice
+  }
+}
+
+/** Splice a body into the unfilled call `hole<T>("name", …)` in the effective script. */
+export function spliceHoleSource(source: string, holeName: string, body: string): string | undefined {
+  const escaped = holeName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const pattern = new RegExp(`hole\\s*(?:<[^>]*>)?\\s*\\(\\s*(['"\`])${escaped}\\1`, 'g')
+  const match = pattern.exec(source)
+  if (match === null) return undefined
+  // Walk to the matching close paren of this call.
+  let depth = 0
+  let index = source.indexOf('(', match.index)
+  for (; index < source.length; index++) {
+    const char = source[index]
+    if (char === '(') depth++
+    else if (char === ')') {
+      depth--
+      if (depth === 0) break
+    }
+  }
+  if (index >= source.length) return undefined
+  return spliceHole(source, index, body)
+}
+
+function mergeManifest(base: ScriptManifest, next: ScriptManifest): ScriptManifest {
+  const phases = [...base.phases]
+  for (const phase of next.phases) if (!phases.some((p) => p.name === phase.name)) phases.push(phase)
+  const commands = [...base.commands]
+  for (const command of next.commands) if (!commands.includes(command)) commands.push(command)
+  const holes = [...base.holes]
+  for (const hole of next.holes) if (!holes.some((h) => h.name === hole.name)) holes.push(hole)
+  const artifacts = [...base.artifacts]
+  for (const artifact of next.artifacts) if (!artifacts.some((a) => a.id === artifact.id)) artifacts.push(artifact)
+  return {
+    phases,
+    edges: next.edges.length > 0 ? next.edges : base.edges,
+    commands,
+    artifacts,
+    holes,
+    agents: next.agents.length > 0 ? next.agents : base.agents,
+    models: next.models.length > 0 ? next.models : base.models,
+  }
+}
+
+function normalizeConcurrency(value: number | undefined): number {
+  if (value === undefined) return 8
+  if (!Number.isInteger(value) || value < 1) throw new Error('max_concurrency 必须是正整数')
+  return Math.min(value, 32)
+}
+
+function safeStringify(value: unknown): string {
+  try {
+    const text = JSON.stringify(value)
+    return text === undefined ? '' : text.length > 2000 ? text.slice(0, 2000) + '…' : text
+  } catch {
+    return ''
+  }
+}
+
+export type { ArtifactSummary, RunStatus, ConfirmationPayload, RunNotice, PendingHole, Journal }

@@ -1,0 +1,96 @@
+# 决策记录：DSH 插件形态的 MVP（第一版）
+
+> 本文记录「按 PRD 构建一个可安装运行在 DeepSeek Harness（DSH）上的标准插件」时，由实现方按项目目标自行拍板的规格与工程决策。每条含：决策、理由、影响、替代方案。PRD 中与本文冲突的开放问题，以本文为第一版实现口径；未列出的 PRD MUST 需求仍按编号追踪覆盖状态（见 `docs/mvp-coverage.md`）。
+
+## D1 交付形态：单一 Host bundle（无强制 Client 半）
+
+- **决策**：以 `dsh-plugin-dynamic-workflow` 一个 npm 包交付，作为 Host bundle 经 `plugin_manager.install_bundle` 安装；`package.json` 声明 `dsh.bundle.patch`，`cordis.patch.yml` 插入一行插件。
+- **理由**：DSH 的 `/` 命令菜单数据来自 Host 命令注册表（Client 拉取 catalog 渲染），工具面也完全在 Host；因此斜杠命令、五个创作工具、运行面板数据面都可以只靠 Host 半实现。Client 半只在「插件详情页自定义设置面板」和富 UI 面板时才需要，属第二版。
+- **影响**：安装/启停只需一条 bundle；插件详情页的设置项取决于宿主是否把 `Config` 渲染为可编辑项（见 D12）。
+- **替代方案**：Host+Client 双半（更漂亮的面板），但首版收益低、验证成本高，推迟。
+
+## D2 语言与构建：TypeScript + tsc，产物入库
+
+- **决策**：源码 `src/**/*.ts`，`tsc` 编译到 `dist/`；`dist/` 与 `src/` 一并提交 Git，`exports` 指向 `dist/index.js`。运行时依赖 `typescript`（编译用户脚本）与 `schemastery`（Config）。
+- **理由**：DSH 直接 `import()` 插件入口，不做 TypeScript 构建；把构建产物入库可保证「clone → 安装 → 可运行」。`typescript` 是 PRD 强制项（strict 编译 + 诊断），必须作为运行时依赖由 pnpm 安装。
+- **影响**：改源码后必须 `npm run build` 并提交 `dist/`；`files` 需包含 `dist`、`src`、`assets`、`locale`、`docs`。
+- **替代方案**：随包内联一份 TypeScript 编译器（约 10 MB），避免安装期联网；首版采用依赖声明，若安装期无网再降级为内联。
+
+## D3 触发入口：`/workflow` 斜杠命令 + 作者合约加载
+
+- **决策**：Host 注册斜杠命令 `workflow`，描述文案「动态工作流 · Dynamic workflow：用 TypeScript 脚本编排子代理」；`/workflow <需求>` 不直接开跑，而是向当前会话提交一条用户消息，指示主 agent：先 `LoadWorkflowAuthoring` 加载作者合约，再设计拓扑、调用 `CreateWorkflow`。
+- **理由**：DSH 命令处理器「直接作用于 agent、不产生模型消息」；工作流创作必须由主 agent 完成，因此命令的正确职责是**进入创作态**并携带用户需求。菜单行由命令名 + 描述组成，满足「在指令列表增加一项：动态工作流 dynamic workflow」。
+- **影响**：`LoadWorkflowAuthoring` 返回随包分发的作者合约（`assets/AUTHORING.md`），并为本会话置「已加载」标记；五个创作工具未加载即拒绝（PRD FR-301 / AC-510）。
+- **替代方案**：命令直接弹表单收集脚本；与 PRD 的「主 agent 设计拓扑」相悖，放弃。
+
+## D4 确认窗：两阶段工具门控（对话即确认）
+
+- **决策**：`CreateWorkflow` 编译干净后**不启动运行**，返回 `status: "awaiting_confirmation"` 与确认载荷（phase 图、`world.run` 命令集、脚本全文、run 名称、并发上限、模型）；主 agent 把载荷呈现给用户并取得明确同意后调用 `ConfirmWorkflow(confirmation_id, approve)`。拒绝则草稿保留、不建运行。
+- **理由**：DSH 的插件工具没有公开的「宿主原生确认窗」扩展点；用对话门控实现同一语义（批准前零副作用），跨客户端与重启都可靠，且完整载荷可见。`Config.confirmation` 可设 `auto`（仅调试）。
+- **影响**：确认载荷必须短到可读（脚本全文按行号分块，超长给草稿路径）；确认有 TTL（默认 30 分钟）与单次消费。
+- **替代方案**：`ctx.userQuestions` 弹窗（若宿主提供），可作为第二版的增强；首版不依赖未公开语义。
+
+## D5 编译器：TypeScript strict + facade 单源 + AST 静态规则
+
+- **决策**：facade 声明以 `assets/facade.d.ts` 为**唯一来源**（NFR-201），编译时拼接在用户脚本之前，`strict: true`、`noUncheckedIndexedAccess: false`、`noEmit` 只取诊断；AST 规则覆盖：禁 `import`/`export`/`declare`、禁 `process`/`fetch`/`fs`/`Date.now()`/`Math.random()`、`phase`/`hole`/`artifact.*`/`report`/`world.run` 字面量约束、hole 9012 族、facade 别名调用 9001、模型白名单 9011、子代理字面量名重复、`primary` 至多一个。
+- **理由**：PRD 第 2 章把类型检查与静态规则都定义为 MUST；TypeScript 是唯一现实可用的 strict 检查器。诊断格式 `{文件}:{行}:{列} {消息}`（FR-306）由 TS 诊断与我们自己的规则诊断统一渲染。
+- **影响**：首版按「语法/类型级 + 核心 AST 规则」交付；phase 覆盖全脚本、数据流追踪的精细诊断（M1）留待后续，缺项在覆盖表中标 `partial`。
+- **替代方案**：自研解析器；成本远高于收益，放弃。
+
+## D6 运行时：转译后在 `vm` 沙箱内执行，世界只从门进
+
+- **决策**：`typescript.transpileModule` 转译为 JS，`node:vm` 新建上下文执行；上下文内只注入 facade，`process`/`require`/`fetch`/`Date`/`Math.random` 以抛错桩覆盖；脚本无写世界通道，写只经子代理或 `world.run`。
+- **理由**：PRD 要求脚本环境不存在 Node/Web API；同进程 `vm` 能挡住常规逃逸并保持 0 依赖，同时对异步 facade 与并发调度透明。真正的进程级隔离（子进程 + RPC）属加固项。
+- **影响**：已知限制——`vm` 不是安全边界（恶意构造可逃逸），首版定位为「模型生成、用户批准」的脚本；文档中如实声明。
+- **替代方案**：子进程 worker + 消息协议；会显著增加并发与取消复杂度，推迟到加固里程碑。
+
+## D7 journal：每 run 一份 JSONL，先落盘后交付
+
+- **决策**：`.dsh-workflows/runs/<runId>/journal.jsonl`，每行 `{seq, kind, ...}`；记录 ask 结果、world 读、`world.run`、report 条目、phase 进出、artifact 发布、hole 等待/填充。写入用 append + fsync 前的顺序写；重放按 `kind + key` 取记录值。
+- **理由**：PRD FR-347/FR-350 要求持久化与重放；JSONL 无依赖、可人工审计、崩溃后只损失末尾不完整行。
+- **影响**：重放（resume）与修订缓存都以它为唯一事实源；同一条 report 在重放时不重复投递（按 seq 去重）。
+- **替代方案**：SQLite；首版无必要。
+
+## D8 存储布局：`<workspace>/.dsh-workflows/`
+
+- **决策**：草稿 `drafts/<slug>-<hash>.dwf.ts`、运行 `runs/<runId>/`、产物 `artifacts/<id>/v<n>/`、注册表 `state.json`、自忽略文件 `.gitignore`（内容 `*`）。
+- **理由**：PRD FR-530 要求草稿目录机器所有且被版本控制忽略；自忽略目录避免污染用户仓库，且不要求用户改自己的 `.gitignore`。
+- **影响**：路径随项目走，多个会话共享；跨项目运行通过项目路径隔离。
+
+## D9 子代理：复用 DSH 子代理服务，persona/模型经参数透传
+
+- **决策**：`agent(name, persona)` → 在宿主内创建子代理会话；`ask(instructions)` → 一轮任务；同一子代理的 ask FIFO 串行；并发上限受 `max_concurrency` 约束。子代理工具集由宿主注入，并显式移除「发起工作流」能力（FR-1.8）。
+- **理由**：DSH 已提供子代理生命周期、模型选择与工具治理，重复实现没有收益。
+- **影响**：子代理的可见工具随宿主版本变化；persona 文本叠加在宿主子代理契约之上。
+- **替代方案**：直接调用 LLM 适配器；会丢掉工具与沙箱治理，放弃。
+
+## D10 通知：运行落定后向 owning 会话注入一条通知消息
+
+- **决策**：run 落定（completed/errored/stopped）时，以 `agent.followup()` 向启动它的会话投递一条结构化通知（run id、终态、stop 原因、return 值摘要、reported items 计数、artifact 清单、下一步），失败则退回为「下次工具调用时的 pending notice」队列（`GetWorkflowRun`/`ListWorkflowRuns` 会带出）。
+- **理由**：PRD NFR-401 要求推送而非轮询；DSH 的 `agent.followup()` 会唤醒 agent，是宿主内最直接的推送面。
+- **影响**：进程退出时运行中的 run 标 `stopped/interrupted`；重启后通知在下次交互时补投。
+- **替代方案**：注册 `ctx.jobs` 后台任务；与本插件的运行面板/快照模型不同构，首版不用。
+
+## D11 模型：默认继承会话模型，不硬编码
+
+- **决策**：`subagent_model` 与 `persona.model` 一律原样透传给宿主子代理服务（`providerId/modelId` 或裸 id）；未指定则继承会话模型。模型不可解析时启动失败并返回可解析列表。
+- **理由**：NFR-510 禁止硬编码模型/provider。
+- **影响**：跨 provider 的模型选择在确认载荷中显式标注，由用户批准。
+
+## D12 设置项：`Config` schema 优先，Client 面板兜底
+
+- **决策**：用 `schemastery` 声明 `Config`（开关 + 数值 + 枚举），字段即设置项：`enabled`、`commandName`、`confirmation`（`chat`/`auto`）、`maxConcurrency`、`subagentModel`、`notifyOnSettle`、`draftRetentionDays`、`artifactMaxMiB`。若插件详情页不自动渲染 Config，则在第二版补 Client 设置面板；首版保证这些项可经 `cordis.patch.yml` 与设置页（若宿主支持）调整。
+- **理由**：要求 3 要求「插件详情页可构建设置项或开关」；Config 是 DSH 原生、可持久化、可被插件管理页读取的机制。
+- **影响**：Config 变更是 profile 级（所有会话生效），与 DSH 插件语义一致。
+
+## D13 MVP 范围（第一版必须可用）
+
+- **新增工具**：`LoadWorkflowAuthoring`、`CreateWorkflow`、`ConfirmWorkflow`、`GetWorkflowRun`、`ListWorkflowRuns`、`FillWorkflowHole`、`ResumeWorkflowRun`、`StopWorkflowRun`。
+- **引擎能力**：脚本编译与诊断、草稿落盘、确认载荷（phase 图/命令集/全文）、后台运行与通知、facade 全集（`agent`/`ask`/`phase`/`hole`/`world.run`/`files`/`git`/`channel`/`future`/`report`/`artifact.file`/`artifact.markdown`/`log`/`run`/`args`、PRESET 声明接受但仅存规格）、journal 与重放、`FillWorkflowHole`、`ResumeWorkflowRun`、停止。
+- **明确不含（第二版）**：`AmendWorkflow` 与修订缓存、`EvalWorkflowSnippet`、`SaveWorkflow`/`ListSavedWorkflows`、运行面板 Client UI、preset 仪表盘可视化、跨会话 amend 确认窗规则全量、进程级沙箱。
+- **理由**：这些能力是 M1/M2；MVP 要保证「安装 → 开启 → `/workflow` → 编译 → 确认 → 真实子代理运行 → 完成通知」闭环可实机演示。
+
+## D14 启停语义：卸载式清理，数据保留
+
+- **决策**：插件被禁用/移除时，已注册的命令与工具随 Cordis 上下文销毁立即消失；进行中的 run 标记 `stopped/interrupted`（进程退出亦然）；`.dsh-workflows/` 数据保留，重新启用后可经 `ListWorkflowRuns` 看到并按 `ResumeWorkflowRun` 继续。
+- **理由**：DT 要求插件管理可开可关；不允许禁用后仍有后台模型开销。

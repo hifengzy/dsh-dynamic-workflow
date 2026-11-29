@@ -1,0 +1,51 @@
+# dsh-plugin-dynamic-workflow · 动态工作流
+
+A DeepSeek Harness bundle that compiles a deterministic TypeScript orchestration
+script and runs it over real subagent sessions: compile diagnostics, a
+confirmation gate (phase graph + `world.run` command set + full script),
+background execution with a completion notice, a replay journal, and typed holes
+you fill while the run keeps going.
+
+## Install
+
+```sh
+npm install          # dependencies the plugin imports at runtime
+npm run build        # src/*.ts -> dist/
+```
+
+Then install this directory as a bundle (**Plugins → Add plugin**, or
+`plugin_manager` `install_bundle` with this absolute path). The profile links the
+directory, so `node_modules/` and `dist/` must exist beforehand.
+
+## Use
+
+1. `/workflow 调研这三个 CLI 的取舍` (or say "use a workflow") in a session.
+2. The agent loads the authoring contract, designs the topology, and calls
+   `create_workflow`.
+3. Diagnostics? Edit the draft file it named and resubmit with `path`.
+4. Approve the confirmation card. The run starts in the background; its
+   completion arrives as a job notice — no polling.
+5. Use `get_workflow_run` for a snapshot, `fill_workflow_hole` to grow the script
+   mid-run, `resume_workflow_run` / `stop_workflow_run` for the stopped lifecycle.
+
+## Settings
+
+`Config` carries: `enabled`, `commandName`, `confirmation`
+(`dialog`/`chat`/`auto`), `maxConcurrency`, `subagentModel`, `notifyOnSettle`,
+`authoringGate`, `draftRetentionDays`.
+
+## Layout
+
+```
+assets/facade.d.ts   the single facade declaration the compiler is fed
+assets/AUTHORING.md  the authoring contract (loaded by load_workflow_authoring)
+src/engine/          compiler, analyzer, runtime, journal, world, service, store
+src/harness.ts       the DSH seam (subagents, jobs, questions, notices)
+src/tools.ts         model-facing tools
+docs/DETAIL*.md      the plugin detail page
+```
+
+Tests: `npm test` (engine-level: compile, diagnostics, journal replay, holes,
+artifacts).
+
+Runtime data lives in `<workspace>/.dsh-workflows/` (self-ignoring).

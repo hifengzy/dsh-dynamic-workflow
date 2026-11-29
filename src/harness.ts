@@ -1,0 +1,347 @@
+/**
+ * The DSH seam: everything the engine needs from the Host lives here.
+ *
+ * Narrow structural types are used instead of importing every DSH package at
+ * runtime, so the same engine also runs under plain Node in the tests.
+ */
+
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import type { AskRequest, AskResponse } from './engine/runtime.js'
+import type { RunNotice } from './engine/types.js'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const ASSET_ROOT = join(here, '..', 'assets')
+
+export interface AgentLike {
+  id: string
+  session: { id: string }
+  status?: string
+  followup(message: unknown): void
+  inject(message: unknown): void
+}
+
+export interface QuestionItem {
+  id: string
+  question: string
+  detail?: string
+  header?: string
+  options?: Array<{ label: string; description?: string }>
+  multiSelect?: boolean
+}
+
+export interface SubagentRuntime {
+  startActivation(spec: Record<string, unknown>): Promise<{
+    childId: string
+    name: string
+    result: Promise<{ output: Array<{ type: string; text?: string }>; structured?: unknown; stopReason?: string; diagnostic?: string }>
+    dispose(): Promise<void>
+  }>
+}
+
+export interface JobHandleLike {
+  append(text: string, opts?: unknown): void
+  updateProgress(line: string): void
+}
+
+export interface JobsRuntime {
+  start(spec: Record<string, unknown>): string
+}
+
+export interface HarnessContext {
+  tools: { register(definition: unknown): () => void; get(name: string, scope?: unknown): unknown }
+  commands: { register(definition: unknown): () => void }
+  subagents?: SubagentRuntime
+  jobs?: JobsRuntime
+  workingDirectory?: { ensure(agent: unknown, signal?: AbortSignal): Promise<string> }
+  userQuestions?: { ask(request: Record<string, unknown>): Promise<{ answers: Array<{ id: string; selected: string[]; custom?: string }> }> }
+  get(key: string): unknown
+  effect(callback: () => (() => void) | void): void
+}
+
+/** Per-run conversation memory for the transcript-replay subagent strategy. */
+const transcripts = new Map<string, string>()
+
+export function transcriptFor(runId: string): string {
+  return transcripts.get(runId) ?? ''
+}
+
+export function appendTranscript(runId: string, turn: string): void {
+  const previous = transcripts.get(runId) ?? ''
+  const next = previous === '' ? turn : `${previous}\n${turn}`
+  // Keep the transcript bounded: the MVP replays conversation history in the
+  // prompt instead of holding one live child session per subagent.
+  transcripts.set(runId, next.length > 24_000 ? next.slice(next.length - 24_000) : next)
+}
+
+export async function ensureWorkspace(ctx: HarnessContext, agent: AgentLike, signal: AbortSignal): Promise<string> {
+  if (ctx.workingDirectory !== undefined) return await ctx.workingDirectory.ensure(agent, signal)
+  return process.cwd()
+}
+
+export function authoringText(): string {
+  return readFileSync(join(ASSET_ROOT, 'AUTHORING.md'), 'utf8')
+}
+
+/**
+ * One ask = one subagent activation. Context continuity across asks on the same
+ * agent is provided by replaying the prior exchanges into the prompt; structured
+ * output comes from the host's `outputSchema` support.
+ */
+export async function askSubagent(
+  ctx: HarnessContext,
+  owner: AgentLike,
+  request: AskRequest,
+  runId: string,
+): Promise<AskResponse> {
+  if (ctx.subagents === undefined) throw new Error('宿主未提供 subagents 服务，无法创建子代理')
+  const transcript = transcriptFor(runId)
+  const prompt = [
+    request.persona !== undefined && request.persona.trim() !== '' ? `## 你的人格与判断标准\n${request.persona.trim()}\n` : '',
+    transcript !== '' ? `## 本次 run 中你已经历的往来（同一子代理的上下文）\n${transcript}\n` : '',
+    '## 本次任务',
+    request.instructions,
+  ]
+    .filter((part) => part !== '')
+    .join('\n')
+
+  const agentOptions = parseModelSpec(request.model)
+  const spec: Record<string, unknown> = {
+    provider: 'spawn',
+    label: `dwf:${request.agentName ?? 'anonymous'}`,
+    prompt: [{ type: 'text', text: prompt }],
+    parent: owner,
+    signal: request.signal,
+    delivery: 'caller',
+  }
+  if (agentOptions !== undefined) spec.agentOptions = agentOptions
+  if (request.schema !== undefined) spec.outputSchema = request.schema
+
+  let activation: Awaited<ReturnType<SubagentRuntime['startActivation']>>
+  try {
+    activation = await ctx.subagents.startActivation(spec)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    if (/ACTIVATION_LIMIT_REACHED/i.test(message)) {
+      // The host caps live children per tree; wait briefly and retry once.
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+      activation = await ctx.subagents.startActivation(spec)
+    } else {
+      throw error
+    }
+  }
+
+  // A subagent may not start its own workflow (FR-1.8): mask the global tool.
+  try {
+    const child = (ctx.get('agents') as { get?(id: string): { ctx?: { tools?: { restrict(rule: unknown): () => void } } } } | undefined)?.get?.(activation.childId)
+    child?.ctx?.tools?.restrict({ deny: ['workflow', 'create_workflow'] })
+  } catch {
+    // Restriction is defense in depth; a missing agent view is not fatal.
+  }
+
+  try {
+    const result = await activation.result
+    const text = result.output
+      .filter((block) => block.type === 'text' && typeof block.text === 'string')
+      .map((block) => block.text as string)
+      .join('\n')
+      .trim()
+    if (result.stopReason !== undefined && result.stopReason !== 'completed') {
+      throw new Error(`子代理以 ${result.stopReason} 结束${result.diagnostic !== undefined ? `：${result.diagnostic}` : ''}`)
+    }
+    appendTranscript(runId, `### 问（${request.agentName ?? '匿名'}）\n${request.instructions}\n### 答\n${text}`)
+    if (request.schema !== undefined) {
+      if (result.structured !== undefined) return { text, structured: result.structured }
+      const parsed = tryParseJson(text)
+      if (parsed !== undefined) return { text, structured: parsed }
+      throw new Error('子代理没有返回结构化结果，且回复无法解析为 JSON')
+    }
+    return { text }
+  } finally {
+    await activation.dispose().catch(() => undefined)
+  }
+}
+
+/** "providerId/modelId" or "modelId", optionally with a `$reasoningLevel` suffix. */
+export function parseModelSpec(spec: string | undefined): { provider?: string; model?: string; reasoningEffort?: string } | undefined {
+  if (spec === undefined || spec.trim() === '') return undefined
+  const [head, level] = spec.split('$')
+  const parts = head.split('/')
+  const options: { provider?: string; model?: string; reasoningEffort?: string } = {}
+  if (parts.length >= 2) {
+    options.provider = parts[0]
+    options.model = parts.slice(1).join('/')
+  } else {
+    options.model = head
+  }
+  if (level !== undefined && level.trim() !== '') options.reasoningEffort = level.trim()
+  return options
+}
+
+function tryParseJson(text: string): unknown {
+  const trimmed = text.trim()
+  const candidates = [trimmed]
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(trimmed)
+  if (fenced !== null) candidates.push(fenced[1].trim())
+  const first = trimmed.indexOf('{')
+  const last = trimmed.lastIndexOf('}')
+  if (first >= 0 && last > first) candidates.push(trimmed.slice(first, last + 1))
+  for (const candidate of candidates) {
+    try {
+      return JSON.parse(candidate)
+    } catch {
+      continue
+    }
+  }
+  return undefined
+}
+
+export interface ConfirmationCard {
+  question: string
+  detail: string
+}
+
+/** Ask the user to approve a run in the host's own question card. */
+export async function askConfirmation(
+  ctx: HarnessContext,
+  agent: AgentLike,
+  signal: AbortSignal,
+  card: ConfirmationCard,
+): Promise<'approve' | 'reject' | 'unavailable'> {
+  const service = ctx.userQuestions ?? (ctx.get('userQuestions') as HarnessContext['userQuestions'])
+  if (service === undefined) return 'unavailable'
+  try {
+    const answer = await service.ask({
+      questions: [
+        {
+          id: 'confirm-workflow',
+          header: '动态工作流确认',
+          question: card.question,
+          detail: card.detail,
+          options: [
+            { label: '批准运行', description: '按上面的 phase 图、命令集与脚本在后台运行。' },
+            { label: '取消', description: '不创建任何运行；草稿保留。' },
+          ],
+          multiSelect: false,
+        },
+      ],
+      agent,
+      signal,
+    })
+    const selected = answer.answers.find((item) => item.id === 'confirm-workflow')?.selected?.[0] ?? ''
+    if (selected.includes('批准')) return 'approve'
+    if (selected.includes('取消')) return 'reject'
+    return 'unavailable'
+  } catch {
+    return 'unavailable'
+  }
+}
+
+/** Live progress sinks: a run's phase/log lines reach its background job ring. */
+export const progressSinks = new Map<string, (kind: 'log' | 'phase' | 'report', text: string) => void>()
+
+/** Register a settled run as a background job so DSH announces completion. */
+export function startWorkflowJob(
+  ctx: HarnessContext,
+  options: {
+    label: string
+    ownerId: string
+    runId: string
+    waitForSettle: () => Promise<RunNotice>
+    onCancel: () => void
+    render: (notice: RunNotice) => string
+  },
+): { jobId?: string } {
+  if (ctx.jobs === undefined) return {}
+  try {
+    const jobId = ctx.jobs.start({
+      kind: 'workflow',
+      label: `动态工作流 · ${options.label}`,
+      owner: options.ownerId,
+      run(job: JobHandleLike) {
+        progressSinks.set(options.runId, (kind, text) => {
+          try {
+            if (kind === 'phase') job.updateProgress(text)
+            else job.append(`${kind === 'report' ? '条目 ' : ''}${text}\n`)
+          } catch {
+            // A settled job drops appends; that must never fail the run.
+          }
+        })
+        const done = options.waitForSettle().then((notice) => ({
+          status: notice.status === 'errored' ? ('failed' as const) : ('completed' as const),
+          detail: notice.status,
+          result: options.render(notice),
+        }))
+        return {
+          cancel: () => {
+            progressSinks.delete(options.runId)
+            options.onCancel()
+          },
+          done,
+        }
+      },
+    })
+    return { jobId }
+  } catch {
+    return {}
+  }
+}
+
+/** Represent a notice as bounded text for the model and for the job result. */
+export function renderNotice(notice: RunNotice): string {
+  const lines: string[] = []
+  lines.push(`[动态工作流 ${notice.status}] run ${notice.runId} · ${notice.name}`)
+  if (notice.stopReason !== undefined) lines.push(`<stop-reason>${notice.stopReason}</stop-reason>`)
+  if (notice.error !== undefined) lines.push(`<error>${notice.error}</error>`)
+  lines.push(`脚本：${notice.scriptPath}`)
+  if (typeof notice.result !== 'undefined') {
+    lines.push(`return：\n${safeJson(notice.result, 12_000)}`)
+  }
+  lines.push(`reported items：${notice.reportedItems.length} 条`)
+  if (notice.reportedItems.length > 0) {
+    lines.push('已落定条目：')
+    for (const item of notice.reportedItems.slice(-20)) lines.push(`- ${safeJson(item, 800)}`)
+  }
+  if (notice.artifacts.length > 0) {
+    lines.push('artifacts：')
+    for (const artifact of notice.artifacts) {
+      lines.push(
+        `- ${artifact.id} · ${artifact.kind} · v${artifact.version}${artifact.primary ? ' · primary' : ''} · ${formatBytes(artifact.bytes)}${artifact.path !== undefined ? ` · ${artifact.path}` : ''}`,
+      )
+    }
+  }
+  if (notice.status === 'errored') lines.push(`修法：编辑 ${notice.scriptPath} 修复后，再提交（amend 属第二版），或先看 get_workflow_run 快照。`)
+  if (notice.status === 'stopped') lines.push('可用 resume_workflow_run 原样续跑。')
+  lines.push('完成通知已送达，无需轮询。')
+  return lines.join('\n').slice(0, 60_000)
+}
+
+export function notifyOwner(owner: AgentLike, text: string): void {
+  try {
+    const message = createUserMessage({
+      content: [{ type: 'text', text }],
+      source: { kind: 'user' },
+    })
+    if (owner.status === 'idle') owner.followup(message)
+    else owner.inject(message)
+  } catch {
+    // Delivery is best effort; the run record still holds everything.
+  }
+}
+
+function safeJson(value: unknown, cap: number): string {
+  try {
+    const text = JSON.stringify(value, null, 1) ?? 'undefined'
+    return text.length > cap ? text.slice(0, cap) + '\n…（已截断）' : text
+  } catch {
+    return String(value)
+  }
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}

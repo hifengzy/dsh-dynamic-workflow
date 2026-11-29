@@ -1,0 +1,167 @@
+/** Shared vocabulary of the engine: scripts, diagnostics, manifests and runs. */
+
+export type RunStatus = 'running' | 'completed' | 'errored' | 'stopped' | 'superseded'
+
+/** Why a run stopped; the four values PRD FR-360 fixes. */
+export type StopReason = 'user' | 'model' | 'interrupted' | 'provider'
+
+/** One compiler diagnostic, already normalised to `{file}:{line}:{col} {message}`. */
+export interface Diagnostic {
+  file: string
+  line: number
+  column: number
+  message: string
+  /** Engine rule number (9001, 9012, …) or `TS` for a TypeScript type error. */
+  code: string
+}
+
+/** A phase drawn on the confirmation graph. Two markers with one name are one node. */
+export interface PhaseNode {
+  name: string
+  /** True when at least one marker with this name sits inside a loop. */
+  loop: boolean
+  /** 1-based line of the first marker, used to place holes between phases. */
+  line?: number
+}
+
+export interface PhaseEdge {
+  from: string
+  to: string
+}
+
+/** A preset (chart/table/metrics/board) or content (file/markdown) artifact id. */
+export interface ArtifactDecl {
+  id: string
+  kind: 'file' | 'markdown' | 'chart' | 'table' | 'metrics' | 'board'
+  primary: boolean
+}
+
+/** A hole site as the compiler sees it; the run id form is minted at runtime. */
+export interface HoleDecl {
+  name: string
+  type: string
+  line: number
+  column: number
+  /** True for the already-filled form `hole<T>(name, prompt, body)`. */
+  filled: boolean
+}
+
+/** Everything the confirmation window shows, derived statically at submit time. */
+export interface ScriptManifest {
+  phases: PhaseNode[]
+  edges: PhaseEdge[]
+  /** Distinct `world.run` command literals, in first-appearance order. */
+  commands: string[]
+  artifacts: ArtifactDecl[]
+  holes: HoleDecl[]
+  /** Literal subagent names, in first-appearance order. */
+  agents: string[]
+  /** Literal models declared with `model("…")`. */
+  models: string[]
+}
+
+export function emptyManifest(): ScriptManifest {
+  return { phases: [], edges: [], commands: [], artifacts: [], holes: [], agents: [], models: [] }
+}
+
+/** A half-open interval of the journal used to replay one facet of a resumed run. */
+export interface JournalEvent {
+  seq: number
+  at: string
+  kind: JournalKind
+  /** Matching key; see the runtime for how each kind builds it. */
+  key?: string
+  data?: unknown
+}
+
+export type JournalKind =
+  | 'run/start'
+  | 'run/settle'
+  | 'phase/enter'
+  | 'log'
+  | 'report'
+  | 'ask/result'
+  | 'world/result'
+  | 'files/result'
+  | 'git/result'
+  | 'artifact/publish'
+  | 'artifact/declare'
+  | 'hole/wait'
+  | 'hole/fill'
+  | 'error'
+
+/** Serialised artifact description in the completion payload. */
+export interface ArtifactSummary {
+  id: string
+  kind: ArtifactDecl['kind']
+  version: number
+  primary: boolean
+  bytes: number
+  title?: string
+  description?: string
+  /** Path relative to the workspace for content artifacts. */
+  path?: string
+}
+
+/** One question a hole puts to the author. */
+export interface PendingHole {
+  holeId: string
+  name: string
+  type: string
+  prompt: string
+  draftPath: string
+  line: number
+  prevPhase?: string
+  nextPhase?: string
+  waitingSince: string
+}
+
+export interface RunNotice {
+  runId: string
+  name: string
+  status: RunStatus
+  stopReason?: StopReason
+  error?: string
+  result?: unknown
+  reportedItems: unknown[]
+  artifacts: ArtifactSummary[]
+  scriptPath: string
+  resumedFrom?: string
+  finishedAt: string
+}
+
+/** The object returned to the model by CreateWorkflow. */
+export interface ConfirmationPayload {
+  confirmationId: string
+  status: 'awaiting_confirmation'
+  runName: string
+  draftPath: string
+  script: string
+  manifest: ScriptManifest
+  maxConcurrency?: number
+  subagentModel?: string
+  expiresAt: string
+}
+
+/** Snapshot shape returned by GetWorkflowRun. */
+export interface RunSnapshot {
+  runId: string
+  name: string
+  status: RunStatus
+  stopReason?: StopReason
+  scriptPath: string
+  startedAt: string
+  finishedAt?: string
+  currentPhase?: string
+  phases: PhaseNode[]
+  commands: string[]
+  agents: Array<{ name: string; state: 'idle' | 'busy' | 'done' }>
+  logs: string[]
+  reports: unknown[]
+  artifacts: ArtifactSummary[]
+  pendingHoles: PendingHole[]
+  result?: unknown
+  error?: string
+  resumedFrom?: string
+  cache?: { hits: number; misses: number }
+}

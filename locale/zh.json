@@ -1,0 +1,12 @@
+{
+  "meta": {
+    "title": "动态工作流",
+    "description": "把需求变成一份确定性的 TypeScript 编排脚本并运行：编译诊断、phase 图、world.run 命令集与脚本全文经过确认门控，随后在后台真实扇出子代理会话，落定时主动通知。内置重放 journal、运行中可补写的类型化 hole，以及命令名、确认方式、并发与通知等设置项。",
+    "detail": "docs/DETAIL.zh.md"
+  },
+  "command": {
+    "workflow": {
+      "description": "启动动态工作流：说出目标，主 agent 会加载作者合约、设计子代理拓扑并提交脚本，经你批准后后台运行。"
+    }
+  }
+}
