@@ -1,0 +1,515 @@
+{
+  "schemaVersion": 1,
+  "project": "通用动态工作流引擎",
+  "snapshotDate": "2026-11-30",
+  "focusStage": "spec",
+  "stages": [
+    { "id": "spec", "label": "规格与准备" },
+    { "id": "m0", "label": "M0 运行时 MVP" },
+    { "id": "m1", "label": "M1 静态编译器" },
+    { "id": "m2", "label": "M2 宿主 UI" },
+    { "id": "delivery", "label": "验收与交付" }
+  ],
+  "tracks": [
+    { "id": "product", "label": "产品与规格", "description": "需求基线、开放问题决策与工程准备" },
+    { "id": "orchestration", "label": "编排与编译", "description": "facade、编译器、数据流与子代理编排" },
+    { "id": "runtime", "label": "工具与运行时", "description": "作者工具契约、journal、状态机与存储" },
+    { "id": "interaction", "label": "交互与宿主 UI", "description": "确认窗、运行面板、通知与报告呈现" },
+    { "id": "adapter", "label": "适配层与资产", "description": "provider、世界、宿主 UI 适配与方法论资产" },
+    { "id": "verification", "label": "验证与验收", "description": "AC-501–AC-510 验收与证据" }
+  ],
+  "sources": {
+    "prd": {
+      "label": "PRD：通用动态工作流引擎",
+      "path": "docs/PRD-通用动态工作流引擎.md"
+    }
+  },
+  "tasks": [
+    {
+      "id": "spec-prd",
+      "track": "product",
+      "stage": "spec",
+      "title": "PRD 定稿与架构基线",
+      "summary": "五章 PRD 已完稿并拼装：产品概览、编排 API、工具契约与运行时、交互与 UI、方法论资产与验收标准。",
+      "detail": "PRD 第 1–5 章与附录 A facade 声明已定稿，需求编号 FR/UI/NFR/AC 全文统一，§5.6 Q7 确认互引已按最终章号核对。后续实现与验收以合稿 PRD 为唯一权威来源，docs/prd-sections/ 分章草稿仅作追溯。此任务作为已完成基线保留。",
+      "status": "done",
+      "basis": "documented",
+      "human": { "type": "none" },
+      "sources": [
+        { "id": "prd", "section": "摘要与全五章" },
+        { "id": "prd", "section": "§5.6 Q7" }
+      ]
+    },
+    {
+      "id": "spec-decisions",
+      "track": "product",
+      "stage": "spec",
+      "title": "规格开放问题拍板",
+      "summary": "汇总主文档五处开放问题清单，逐项形成决策；未拍板项不得在实现中自行发明规格。",
+      "detail": "待决项包括：journal 物理格式与位置（§5.6 Q2）、ask<T> 类型子集与有界修复边界（§5.6 Q1、§2.13 OQ-10）、world.run 16 MiB 与 files.read 的 cap 口径（§2.13 OQ-1/2）、artifact 版本超限行为（§2.13 OQ-3）、诊断码目录（§2.13 OQ-8、§3.11-7）、run id 形态（§1.8 OQ-1.4、§3.11-2）、子代理命名与匿名呈现（§2.13 OQ-5/6）、确认窗拒绝与 resume 误用语义（§4.15 Q-1/Q-2）、加载判定标记（§3.11-15）等。决策结论回填主文档对应章节与决策日志，并同步计划依赖。",
+      "status": "decision",
+      "basis": "documented",
+      "human": {
+        "type": "decide",
+        "action": "逐项确认开放问题的取舍并回填主文档",
+        "preparation": "将 §1.8、§2.13、§3.11、§4.15、§5.6 的开放问题合并为一张决策表，标注影响的任务与默认建议",
+        "when": "M0 编码启动前"
+      },
+      "sources": [
+        { "id": "prd", "section": "§1.8 开放问题" },
+        { "id": "prd", "section": "§2.13 开放问题" },
+        { "id": "prd", "section": "§3.11 开放问题" },
+        { "id": "prd", "section": "§4.15 开放问题" },
+        { "id": "prd", "section": "§5.6 开放问题" }
+      ]
+    },
+    {
+      "id": "spec-toolchain",
+      "track": "product",
+      "stage": "spec",
+      "title": "工程骨架与技术栈确认",
+      "summary": "确认引擎实现语言、运行时、包管理与测试栈，初始化 Git 仓库并建立最小工程骨架。",
+      "detail": "PRD 只规定脚本为 TypeScript strict，未规定引擎自身实现语言与工程形态。默认假设：TypeScript + Node.js 运行时、pnpm 包管理；测试栈按能否覆盖 AC-501–AC-510 的可执行断言选择。需同步决定是否初始化 Git 仓库与首个提交。产出为可运行的空工程骨架与构建/类型检查/测试命令，写入项目协作约定。",
+      "status": "decision",
+      "basis": "proposed",
+      "human": {
+        "type": "decide",
+        "action": "确认技术栈、包管理、测试栈与仓库初始化方式",
+        "preparation": "评估 TypeScript/Node 默认假设的取舍与替代方案，列出构建、测试、类型检查命令草案",
+        "when": "M0 编码启动前"
+      },
+      "sources": [
+        { "id": "prd", "section": "§5.2 适配层详表" },
+        { "id": "prd", "section": "§5.5 里程碑" }
+      ]
+    },
+    {
+      "id": "m0-compile-baseline",
+      "track": "orchestration",
+      "stage": "m0",
+      "title": "M0 提交与编译基线",
+      "summary": "内联 script 与 path 双来源提交、草稿落盘、strict 类型检查与禁用 API、world.run 命令 literal 检查、诊断格式与「未运行任何东西」承诺。",
+      "detail": "M0 只做语法/类型级检查，不含 M1 的完整 analyzer。提交先落盘为草稿再编译，无论成败响应返回草稿路径；修复路径是编辑草稿后以 path 重提交，字节未变时返回 script_unchanged。诊断格式为 {文件}:{行}:{列} {消息}；编译干净后自动进入确认窗。",
+      "status": "planned",
+      "basis": "documented",
+      "human": { "type": "none" },
+      "sources": [
+        { "id": "prd", "section": "§5.5 M0 里程碑" },
+        { "id": "prd", "section": "§2.11 编译器与静态检查规则" },
+        { "id": "prd", "section": "§5.4 AC-501" }
+      ]
+    },
+    {
+      "id": "m0-confirm-window",
+      "track": "interaction",
+      "stage": "m0",
+      "title": "M0 确认窗最小实现",
+      "summary": "确认窗最小实现：phase 图、world.run 命令集、脚本全文；批准后后台启动并返回 run id 与脚本路径。",
+      "detail": "M0 呈现 UI-501 的最小载荷，phase 图的数据流箭头推断留到 M1；命令集等于脚本全部 world.run 命令 literal 的去重集合。编译失败不进入确认；批准后附「完成会自动通知，无需轮询」告知。",
+      "status": "planned",
+      "basis": "documented",
+      "human": { "type": "none" },
+      "sources": [
+        { "id": "prd", "section": "§5.5 M0 里程碑" },
+        { "id": "prd", "section": "§5.2.3 UI-501" },
+        { "id": "prd", "section": "§5.4 AC-502" }
+      ]
+    },
+    {
+      "id": "m0-provider-adapter",
+      "track": "adapter",
+      "stage": "m0",
+      "title": "LLM provider 适配器",
+      "summary": "持久会话循环、合成 submit_result + schema 校验 + 有界修复、搜索预算映射、模型路由三入口。",
+      "detail": "实现 FR-510–513：agent 创建持久会话且上下文跨 ask 累积，同一 agent 的并发 ask 按 FIFO 串行；ask<T> 以合成 submit_result 工具收束，校验失败时回灌错误并允许有界修复；webSearch 预算默认 128、上限 1024，超预算拒绝；model(id)/persona.model/subagent_model 三入口解析 ModelRef，跨 provider 需经用户确认。可用模型集合来自宿主配置，不得硬编码。",
+      "status": "planned",
+      "basis": "documented",
+      "human": { "type": "none" },
+      "sources": [
+        { "id": "prd", "section": "§5.5 M0 里程碑" },
+        { "id": "prd", "section": "§5.2.1 LLM provider 适配器" }
+      ]
+    },
+    {
+      "id": "m0-world-adapter",
+      "track": "adapter",
+      "stage": "m0",
+      "title": "shell/世界适配器",
+      "summary": "world.run 固定 argv、literal 命令名、退出码为值、三态输出；files.*/git.* 只读视图与上限拒绝。",
+      "detail": "实现 FR-520–522：world.run 不经 shell，cwd 固定 workspace 根，非零退出码 resolve 为值，输出 full/discard/tail 三态、16 MiB 上限；files.glob/read/grep 与 git.changedFiles/diff/status/log 逐次记录并支持重放；脚本层无任何写世界通道，写只经子代理工具与确认窗批准的 world.run。",
+      "status": "planned",
+      "basis": "documented",
+      "human": { "type": "none" },
+      "sources": [
+        { "id": "prd", "section": "§5.5 M0 里程碑" },
+        { "id": "prd", "section": "§5.2.2 shell/世界适配器" }
+      ]
+    },
+    {
+      "id": "m0-journal-replay",
+      "track": "runtime",
+      "stage": "m0",
+      "title": "journal 与重放",
+      "summary": "记录 ask、world 交互与生命周期事件的完整输入输出；stopped run 原样 resume；report 重放去重。",
+      "detail": "实现 FR-531 与 NFR-505：journal 是重放、修订缓存、report 去重与产物投影重建的唯一数据源；resume 依序重用已记录结果，未完成的 world.run 真实重跑；completed/errored run 拒绝 resume。物理格式与落盘位置待 spec-decisions 拍板。",
+      "status": "planned",
+      "basis": "documented",
+      "human": { "type": "none" },
+      "sources": [
+        { "id": "prd", "section": "§5.5 M0 里程碑" },
+        { "id": "prd", "section": "§5.2.4 存储布局" },
+        { "id": "prd", "section": "§5.3 NFR-505" }
+      ]
+    },
+    {
+      "id": "m0-subagent-baseline",
+      "track": "orchestration",
+      "stage": "m0",
+      "title": "子代理编排基线",
+      "summary": "fan-out 并发、同名 FIFO 排队、名字唯一性、匿名子代理语义。",
+      "detail": "agent(name?) 的名字同时是运行面板显示名与修订缓存身份，同名子代理串行排队；匿名子代理合法但永不复用缓存。并发上限 max_concurrency 仅在用户要求时设置，实际在飞会话数由运行时自适应。",
+      "status": "planned",
+      "basis": "documented",
+      "human": { "type": "none" },
+      "sources": [
+        { "id": "prd", "section": "§5.5 M0 里程碑" },
+        { "id": "prd", "section": "§1.2 设计公理一" }
+      ]
+    },
+    {
+      "id": "m0-realtime",
+      "track": "interaction",
+      "stage": "m0",
+      "title": "实时交互：escalation 与 hole",
+      "summary": "escalation 通知/应答/三次上限、hole 通知/填充/生效脚本改写、phase 进度与 log 流推送。",
+      "detail": "实现 UI-503/504 与 AC-504/508：escalation 仅挂起提问子代理，答复原文作为工具调用返回值，同一 ask 第四次不再挂起；hole 通知含 site id、类型契约、插值后 prompt、草稿路径与行号；填充成功后 run id 与 journal 不变、草稿改写为生效脚本；类型不符与重复提交分别以诊断/fill_unchanged 拒绝。",
+      "status": "planned",
+      "basis": "documented",
+      "human": { "type": "none" },
+      "sources": [
+        { "id": "prd", "section": "§5.5 M0 里程碑" },
+        { "id": "prd", "section": "§5.4 AC-504" },
+        { "id": "prd", "section": "§5.4 AC-508" }
+      ]
+    },
+    {
+      "id": "m0-terminal-states",
+      "track": "runtime",
+      "stage": "m0",
+      "title": "终态状态机与通知",
+      "summary": "completed/errored/stopped 四因/superseded 的迁移、通知载荷与打捞语义。",
+      "detail": "实现 AC-506：completed/errored/stopped(provider/user/model/interrupted)/superseded 的状态机与通知；errored 与 stopped 仍返回已 reported items；superseded 不发通知；provider 确定性错误附 error 块指明修复方式。通过 GetWorkflowRun 暴露 run 状态与 scriptPath。",
+      "status": "planned",
+      "basis": "documented",
+      "human": { "type": "none" },
+      "sources": [
+        { "id": "prd", "section": "§5.5 M0 里程碑" },
+        { "id": "prd", "section": "§5.4 AC-506" },
+        { "id": "prd", "section": "§5.2.3 UI-505" }
+      ]
+    },
+    {
+      "id": "m0-report-protocol",
+      "track": "runtime",
+      "stage": "m0",
+      "title": "报告协议",
+      "summary": "四字段 return 形状检查与透传、呈现顺序、primary artifact、report 随到随发。",
+      "detail": "M0 做到「能透传」：返回含 conclusion/findings/verified/notCovered；每条 finding 含 where/what/evidence/status/severity；宿主按结论→发现→核实→未覆盖呈现，primary artifact 置顶；report(item) 随到随发，run 中途失败仍交付已 report 条目。",
+      "status": "planned",
+      "basis": "documented",
+      "human": { "type": "none" },
+      "sources": [
+        { "id": "prd", "section": "§5.5 M0 里程碑" },
+        { "id": "prd", "section": "§2.10 最终 return 与报告协议" },
+        { "id": "prd", "section": "§5.4 AC-507" }
+      ]
+    },
+    {
+      "id": "m0-provider-resilience",
+      "track": "adapter",
+      "stage": "m0",
+      "title": "provider 韧性",
+      "summary": "瞬时错误无限自动重试、确定性错误转 stopped:provider、卡住超 20 分钟恰一次等待提示。",
+      "detail": "实现 NFR-507/509 与 AC-509：瞬时限流/过载/网络错误在脚本视野外重试，期间 run 仍为运行中并带等待标记；确定性错误转 stopped:provider 并附修复指引；20 分钟提示恰一次且恢复后不重复。脚本侧不提供重试语义。",
+      "status": "planned",
+      "basis": "documented",
+      "human": { "type": "none" },
+      "sources": [
+        { "id": "prd", "section": "§5.5 M0 里程碑" },
+        { "id": "prd", "section": "§5.3 NFR-507" },
+        { "id": "prd", "section": "§5.4 AC-509" }
+      ]
+    },
+    {
+      "id": "m0-acceptance",
+      "track": "verification",
+      "stage": "m0",
+      "title": "M0 验收",
+      "summary": "执行 AC-501/502/504/506/507（第 1–2、4 项）/508/509，记录输入、实际输出与证据。",
+      "detail": "逐条执行 §5.4 中归属 M0 的验收断言；同时确认 M0 明确排除项（完整 analyzer、amend、EvalWorkflowSnippet、preset 仪表盘、已保存工作流、完整运行面板）未被部分实现。证据以命令、日志与截图归档到 docs 或产物目录，并在 Handoff 记录。",
+      "status": "planned",
+      "basis": "documented",
+      "human": { "type": "none" },
+      "sources": [
+        { "id": "prd", "section": "§5.5 M0 里程碑" },
+        { "id": "prd", "section": "§5.4 验收标准" }
+      ]
+    },
+    {
+      "id": "m1-analyzer",
+      "track": "orchestration",
+      "stage": "m1",
+      "title": "M1 完整静态编译器与 analyzer",
+      "summary": "phase 覆盖与 marker、literal 检查、artifact id/preset、hole 规则、facade 可调用与模型声明检查。",
+      "detail": "按 §2.11 与 SKILL.md §16.3 实现全量规则：每 phase 头部 marker、每 phase 至少一个 ask 或 world.run、同名 phase 合并；artifact id ≤64 字符且 literal、一个 id 一个 kind、恰一个 primary、preset 声明位置；hole 的显式类型参数、名字唯一性、内联 await、body 不读其后声明（9012）；facade 直接可调用（9001）、补洞引入新模型（9011）。诊断编号目录由 spec-decisions 拍板。",
+      "status": "planned",
+      "basis": "documented",
+      "human": { "type": "none" },
+      "sources": [
+        { "id": "prd", "section": "§5.5 M1 里程碑" },
+        { "id": "prd", "section": "§2.11 编译器与静态检查规则" }
+      ]
+    },
+    {
+      "id": "m1-dataflow",
+      "track": "orchestration",
+      "stage": "m1",
+      "title": "M1 数据流追踪与 phase 箭头",
+      "summary": "恢复依赖图以推断确认窗 phase 箭头，并诊断「结果藏进容器/间接层」。",
+      "detail": "实现 FR-1.12 与 UI-501 的箭头推断：依赖来自脚本内数据流而非显式声明；channel、共享变量等间接数据流的边呈现口径由开放问题拍板。",
+      "status": "planned",
+      "basis": "documented",
+      "human": { "type": "none" },
+      "sources": [
+        { "id": "prd", "section": "§5.5 M1 里程碑" },
+        { "id": "prd", "section": "§2.3 phase() 与 §5.2.3 UI-501" }
+      ]
+    },
+    {
+      "id": "m1-eval-snippet",
+      "track": "runtime",
+      "stage": "m1",
+      "title": "M1 EvalWorkflowSnippet 组件预演",
+      "summary": "同步编译并运行片段，沙箱与世界读路径与真实 run 相同。",
+      "detail": "按 §3.6：journal 隔离；片段内不存在并类型检查失败的 agent()/report()/artifact.*/hole()/phase；含 world.run 的片段先确认；返回上限 256 KB。",
+      "status": "planned",
+      "basis": "documented",
+      "human": { "type": "none" },
+      "sources": [
+        { "id": "prd", "section": "§5.5 M1 里程碑" },
+        { "id": "prd", "section": "§3.6 EvalWorkflowSnippet" }
+      ]
+    },
+    {
+      "id": "m1-amend-cache",
+      "track": "runtime",
+      "stage": "m1",
+      "title": "M1 AmendWorkflow 增量修订与缓存",
+      "summary": "按名匹配、按序字节一致 ask 结算、缓存关闭时机、运行中 amend 与免窗规则。",
+      "detail": "实现 §3.3、§3.7.2 与 NFR-506：单次调用完成「打停前代→导入已完成工作→以修订脚本重启」；缓存保持开放直至首个 live 写动作；字节未变以 script_unchanged 拒绝；设置级 amend 原地调参；本会话自有 run 免窗，他人 run、用户停止的 run、跨 provider amend 强制确认。",
+      "status": "planned",
+      "basis": "documented",
+      "human": { "type": "none" },
+      "sources": [
+        { "id": "prd", "section": "§5.5 M1 里程碑" },
+        { "id": "prd", "section": "§3.3 AmendWorkflow" },
+        { "id": "prd", "section": "§5.3 NFR-506" }
+      ]
+    },
+    {
+      "id": "m1-acceptance",
+      "track": "verification",
+      "stage": "m1",
+      "title": "M1 验收",
+      "summary": "执行 AC-503 三操作、AC-505，缓存语义端到端验证。",
+      "detail": "验证缓存命中、插值失效与「世界写后转活跑」三类行为；验证 amend 对 errored/运行中 run 的停止取代与 script_unchanged 反例；跨会话 amend 在 M1 仅支持拒绝并指引属主会话。",
+      "status": "planned",
+      "basis": "documented",
+      "human": { "type": "none" },
+      "sources": [
+        { "id": "prd", "section": "§5.5 M1 里程碑" },
+        { "id": "prd", "section": "§5.4 AC-503" },
+        { "id": "prd", "section": "§5.4 AC-505" }
+      ]
+    },
+    {
+      "id": "m2-run-panel",
+      "track": "interaction",
+      "stage": "m2",
+      "title": "M2 运行中面板完整形态",
+      "summary": "phase 进度、子代理卡片、log 流、report 条目随到随显且重放不重复。",
+      "detail": "实现 UI-502 与 AC-507 第 5 项：子代理卡片使用人性化名字，report 条目随到随显，resume 后不重复投递已显示条目。",
+      "status": "planned",
+      "basis": "documented",
+      "human": { "type": "none" },
+      "sources": [
+        { "id": "prd", "section": "§5.5 M2 里程碑" },
+        { "id": "prd", "section": "§5.2.3 UI-502" }
+      ]
+    },
+    {
+      "id": "m2-artifact-cards",
+      "track": "interaction",
+      "stage": "m2",
+      "title": "M2 artifact 卡片与 preset 投影",
+      "summary": "content 族发布即开，preset 族 chart/table/metrics/board 由 report 驱动实时生长并跨重放存活。",
+      "detail": "content 族 file/markdown 发布时拷贝字节；preset 族是 tagged 条目流的实时投影；发布拒绝（路径越界、超 cap）作为可捕获错误交回脚本修复。",
+      "status": "planned",
+      "basis": "documented",
+      "human": { "type": "none" },
+      "sources": [
+        { "id": "prd", "section": "§5.5 M2 里程碑" },
+        { "id": "prd", "section": "§5.2.3 UI-502" },
+        { "id": "prd", "section": "§5.3 NFR-503" }
+      ]
+    },
+    {
+      "id": "m2-report-render",
+      "track": "interaction",
+      "stage": "m2",
+      "title": "M2 报告协议呈现",
+      "summary": "结论→发现→核实→未覆盖顺序、primary 置顶、verified/unconfirmed 标签与严重度徽标。",
+      "detail": "按 UI-506 与 AC-507 实现呈现层：每条发现显示证据、状态标签与严重度；多个 artifact 时恰一个 primary 置顶。",
+      "status": "planned",
+      "basis": "documented",
+      "human": { "type": "none" },
+      "sources": [
+        { "id": "prd", "section": "§5.5 M2 里程碑" },
+        { "id": "prd", "section": "§5.2.3 UI-506" }
+      ]
+    },
+    {
+      "id": "m2-saved-workflows",
+      "track": "runtime",
+      "stage": "m2",
+      "title": "M2 已保存工作流",
+      "summary": "保存元数据块与脚本正文、按名运行、发现列表、项目/全局两级作用域。",
+      "detail": "实现 FR-533 与 §3.5：保存动作仅在用户同意后执行；按声明校验 args；saved 来源运行是唯一不要求先加载方法论资产的调用路径。",
+      "status": "planned",
+      "basis": "documented",
+      "human": { "type": "none" },
+      "sources": [
+        { "id": "prd", "section": "§5.5 M2 里程碑" },
+        { "id": "prd", "section": "§3.5 SaveWorkflow" },
+        { "id": "prd", "section": "§5.2.4 FR-533" }
+      ]
+    },
+    {
+      "id": "m2-run-management",
+      "track": "interaction",
+      "stage": "m2",
+      "title": "M2 运行管理与跨会话操作",
+      "summary": "GetWorkflowRun 快照、ListWorkflowRuns 枚举、workflows hub、跨会话 amend/fill 确认窗。",
+      "detail": "快照暴露 scriptPath、pendingQuestions、等待中的 holes；枚举含其他会话的 run；跨会话操作走强制确认。",
+      "status": "planned",
+      "basis": "documented",
+      "human": { "type": "none" },
+      "sources": [
+        { "id": "prd", "section": "§5.5 M2 里程碑" },
+        { "id": "prd", "section": "§4.12 宿主 UI 最小协议" }
+      ]
+    },
+    {
+      "id": "m2-artifact-storage",
+      "track": "runtime",
+      "stage": "m2",
+      "title": "M2 产物存储完整版",
+      "summary": "版本链、primary 标记持久化、清单载荷（id/类型/版本号/primary/字节数）。",
+      "detail": "同一 id 每次发布铸新版本并保留旧版；版本上限 16 的超限行为待 spec-decisions（§2.13 OQ-3）；resume 后按 journal 重建投影。",
+      "status": "planned",
+      "basis": "documented",
+      "human": { "type": "none" },
+      "sources": [
+        { "id": "prd", "section": "§5.5 M2 里程碑" },
+        { "id": "prd", "section": "§5.2.4 FR-532" }
+      ]
+    },
+    {
+      "id": "m2-acceptance",
+      "track": "verification",
+      "stage": "m2",
+      "title": "M2 验收",
+      "summary": "执行 AC-507 全部（呈现顺序、primary 置顶、重放去重），以及面板、artifact 卡片与已保存工作流的体验检查。",
+      "detail": "机械断言的自动化测试 + 人工体验检查（面板实时性、卡片可读性、通知可理解性）；证据归档并更新 Handoff。",
+      "status": "planned",
+      "basis": "documented",
+      "human": {
+        "type": "test",
+        "action": "体验运行面板、artifact 卡片与完成通知的呈现",
+        "preparation": "准备覆盖 content/preset 两族 artifact 与四字段报告的 completed run",
+        "when": "M2 交付前"
+      },
+      "sources": [
+        { "id": "prd", "section": "§5.5 M2 里程碑" },
+        { "id": "prd", "section": "§5.4 AC-507" }
+      ]
+    },
+    {
+      "id": "delivery-acceptance",
+      "track": "verification",
+      "stage": "delivery",
+      "title": "全量验收与交付确认",
+      "summary": "逐条执行 AC-501–AC-510，核对范围内行为、排除项与证据，确认交付范围。",
+      "detail": "对照 §5.4 全部验收标准逐条复跑，记录命令、环境、实际结果与证据位置；未完项列为待验收并写出最小可执行步骤；由用户确认交付范围后收尾，更新 Handoff 与决策日志。",
+      "status": "planned",
+      "basis": "documented",
+      "human": {
+        "type": "approve",
+        "action": "确认全量验收结论与交付范围",
+        "preparation": "整理 AC-501–AC-510 验收证据表与未覆盖项",
+        "when": "交付前"
+      },
+      "sources": [
+        { "id": "prd", "section": "§5.4 验收标准" },
+        { "id": "prd", "section": "§5.5 里程碑" }
+      ]
+    }
+  ],
+  "edges": [
+    { "fromId": "spec-prd", "toId": "spec-decisions", "kind": "flow" },
+    { "fromId": "spec-prd", "toId": "spec-toolchain", "kind": "flow" },
+    { "fromId": "spec-decisions", "toId": "m0-compile-baseline", "kind": "flow" },
+    { "fromId": "spec-toolchain", "toId": "m0-compile-baseline", "kind": "flow" },
+    { "fromId": "spec-decisions", "toId": "m0-journal-replay", "kind": "branch", "note": "journal 物理格式决策" },
+    { "fromId": "spec-toolchain", "toId": "m0-provider-adapter", "kind": "flow" },
+    { "fromId": "spec-toolchain", "toId": "m0-world-adapter", "kind": "flow" },
+    { "fromId": "m0-compile-baseline", "toId": "m0-confirm-window", "kind": "flow" },
+    { "fromId": "m0-world-adapter", "toId": "m0-confirm-window", "kind": "flow", "note": "命令集来自 world.run literal" },
+    { "fromId": "m0-provider-adapter", "toId": "m0-subagent-baseline", "kind": "flow" },
+    { "fromId": "m0-world-adapter", "toId": "m0-journal-replay", "kind": "flow" },
+    { "fromId": "m0-provider-adapter", "toId": "m0-journal-replay", "kind": "flow" },
+    { "fromId": "m0-subagent-baseline", "toId": "m0-journal-replay", "kind": "flow" },
+    { "fromId": "m0-journal-replay", "toId": "m0-terminal-states", "kind": "flow" },
+    { "fromId": "m0-journal-replay", "toId": "m0-report-protocol", "kind": "flow" },
+    { "fromId": "m0-subagent-baseline", "toId": "m0-report-protocol", "kind": "flow" },
+    { "fromId": "m0-provider-adapter", "toId": "m0-provider-resilience", "kind": "flow" },
+    { "fromId": "m0-provider-adapter", "toId": "m0-realtime", "kind": "flow" },
+    { "fromId": "m0-subagent-baseline", "toId": "m0-realtime", "kind": "flow" },
+    { "fromId": "m0-confirm-window", "toId": "m0-acceptance", "kind": "flow" },
+    { "fromId": "m0-realtime", "toId": "m0-acceptance", "kind": "flow" },
+    { "fromId": "m0-terminal-states", "toId": "m0-acceptance", "kind": "flow" },
+    { "fromId": "m0-report-protocol", "toId": "m0-acceptance", "kind": "flow" },
+    { "fromId": "m0-provider-resilience", "toId": "m0-acceptance", "kind": "flow" },
+    { "fromId": "m0-acceptance", "toId": "m1-analyzer", "kind": "flow" },
+    { "fromId": "m1-analyzer", "toId": "m1-dataflow", "kind": "flow" },
+    { "fromId": "m1-analyzer", "toId": "m1-eval-snippet", "kind": "flow" },
+    { "fromId": "m0-journal-replay", "toId": "m1-amend-cache", "kind": "flow" },
+    { "fromId": "m1-analyzer", "toId": "m1-amend-cache", "kind": "flow" },
+    { "fromId": "m1-dataflow", "toId": "m1-acceptance", "kind": "flow" },
+    { "fromId": "m1-eval-snippet", "toId": "m1-acceptance", "kind": "flow" },
+    { "fromId": "m1-amend-cache", "toId": "m1-acceptance", "kind": "flow" },
+    { "fromId": "m1-acceptance", "toId": "m2-run-panel", "kind": "flow" },
+    { "fromId": "m1-acceptance", "toId": "m2-artifact-cards", "kind": "flow" },
+    { "fromId": "m1-acceptance", "toId": "m2-report-render", "kind": "flow" },
+    { "fromId": "m1-acceptance", "toId": "m2-saved-workflows", "kind": "flow" },
+    { "fromId": "m1-acceptance", "toId": "m2-run-management", "kind": "flow" },
+    { "fromId": "m1-acceptance", "toId": "m2-artifact-storage", "kind": "flow" },
+    { "fromId": "m2-run-panel", "toId": "m2-acceptance", "kind": "flow" },
+    { "fromId": "m2-artifact-cards", "toId": "m2-acceptance", "kind": "flow" },
+    { "fromId": "m2-report-render", "toId": "m2-acceptance", "kind": "flow" },
+    { "fromId": "m2-saved-workflows", "toId": "m2-acceptance", "kind": "flow" },
+    { "fromId": "m2-run-management", "toId": "m2-acceptance", "kind": "flow" },
+    { "fromId": "m2-artifact-storage", "toId": "m2-acceptance", "kind": "flow" },
+    { "fromId": "m2-acceptance", "toId": "delivery-acceptance", "kind": "flow" }
+  ]
+}
