@@ -205,8 +205,15 @@ window.__ModuleLoader__.load({
     // client jobs service (no plugin-private wire is invented).
     // -----------------------------------------------------------------------
     const PANEL_ID = 'dynamic-workflow-run'
-    /** Resolved client jobs service; undefined when the profile has none. */
+    /** Resolved client jobs service; filled by the deferred `inject(['jobs'])`. */
     let jobsService
+    const watchRowsVia = (sessionId) => (jobsService ? jobsService.watchRows(sessionId) : () => undefined)
+    const observeVia = (sessionId, id) => (jobsService ? jobsService.observe(sessionId, id) : () => undefined)
+    const killVia = async (sessionId, id) => {
+      if (!jobsService || typeof jobsService.kill !== 'function') return false
+      const result = await jobsService.kill(sessionId, id)
+      return Boolean(result && result.ok)
+    }
     /** One-shot render probe, so the console proves the entry mounted. */
     let panelRendered = false
     const STATUS_LABEL = {
@@ -321,7 +328,7 @@ window.__ModuleLoader__.load({
     }
 
     function PanelBody(props) {
-      const source = props.jobsSource
+      const source = props.jobsSource || (jobsService && jobsService.state)
       const snapshot = useJobsSnapshot(source)
       const rowsBySession = (snapshot && snapshot.rows) || {}
       const observedById = (snapshot && snapshot.observed) || {}
@@ -350,11 +357,11 @@ window.__ModuleLoader__.load({
 
       React.useEffect(() => {
         if (!sessionId || typeof props.watchRows !== 'function') return undefined
-        return props.watchRows(sessionId)
+        return (props.watchRows || watchRowsVia)(sessionId)
       }, [sessionId])
       React.useEffect(() => {
         if (!sessionId || !active || typeof props.observe !== 'function') return undefined
-        return props.observe(sessionId, active.id)
+        return (props.observe || observeVia)(sessionId, active.id)
       }, [sessionId, active && active.id])
 
       if (!active) {
@@ -451,13 +458,13 @@ window.__ModuleLoader__.load({
         ))
       }
 
-      const stop = active.status === 'running' && typeof props.killJob === 'function'
+      const stop = active.status === 'running'
         ? h('button', {
             type: 'button',
             style: Object.assign({}, panelStyles.chip, { cursor: 'pointer', background: 'transparent', color: COLORS.danger }),
             onClick: async () => {
               try {
-                await props.killJob(sessionId, active.id)
+                await (props.killJob || killVia)(sessionId, active.id)
               } catch (error) {
                 console.error('[dynamic-workflow] stop failed', error)
               }
@@ -506,44 +513,50 @@ window.__ModuleLoader__.load({
 
         // The run panel rides the client jobs service; a profile without it
         // keeps the settings panel and loses only the strip.
-        try {
-          jobsService = typeof ctx.get === 'function' ? ctx.get('jobs') : undefined
-        } catch {
-          jobsService = undefined
+        // The client jobs service is only visible through a declared injection;
+        // `ctx.get` does not expose it. Attaching late keeps the settings panel
+        // alive in profiles that do not ship the jobs roster.
+        let attached = false
+        const attach = (service) => {
+          if (attached) return
+          attached = true
+          jobsService = service
+          console.info(
+            '[dynamic-workflow] jobs service attached hasJobs=' + String(Boolean(service)) +
+            ' canWatch=' + String(Boolean(service && typeof service.watchRows === 'function')) +
+            ' hasState=' + String(Boolean(service && service.state)),
+          )
         }
-        if (!jobsService) {
+        if (typeof ctx.inject === 'function') {
           try {
-            jobsService = ctx.jobs
-          } catch {
-            jobsService = undefined
+            ctx.inject(['jobs'], (inner) => attach(inner.jobs))
+          } catch (error) {
+            console.error('[dynamic-workflow] jobs injection failed', error)
+            attach(undefined)
+          }
+        } else {
+          try {
+            attach(ctx.jobs)
+          } catch (error) {
+            console.error('[dynamic-workflow] jobs access failed', error)
+            attach(undefined)
           }
         }
-        // A visible diagnostic: `info` survives the default DevTools levels, so
-        // the console answers "did the client half load?" without a run.
-        console.info(
-          '[dynamic-workflow] client loaded hasJobs=' + String(Boolean(jobsService)) +
-          ' canWatch=' + String(Boolean(jobsService && typeof jobsService.watchRows === 'function')) +
-          ' hasState=' + String(Boolean(jobsService && jobsService.state)),
-        )
+        console.info('[dynamic-workflow] client loaded')
 
         // The dock entry registers even when the jobs service is absent, so the
         // marker doubles as a probe for slot registration itself.
         try {
           ctx.slots.inject('conversation.composer.dock', () => {
-            console.info('[dynamic-workflow] dock entry registering hasJobs=' + String(Boolean(jobsService)))
+            console.info('[dynamic-workflow] dock entry registering')
             return ctx.slots.register({
               name: 'conversation.composer.dock',
               id: PANEL_ID,
               order: 1,
               inject: () => ({
-                jobsSource: jobsService ? jobsService.state : undefined,
-                watchRows: (sessionId) => (jobsService ? jobsService.watchRows(sessionId) : () => undefined),
-                observe: (sessionId, id) => (jobsService ? jobsService.observe(sessionId, id) : () => undefined),
-                killJob: async (sessionId, id) => {
-                  if (!jobsService || typeof jobsService.kill !== 'function') return false
-                  const result = await jobsService.kill(sessionId, id)
-                  return Boolean(result && result.ok)
-                },
+                watchRows: watchRowsVia,
+                observe: observeVia,
+                killJob: killVia,
               }),
             }, RunPanel)
           })

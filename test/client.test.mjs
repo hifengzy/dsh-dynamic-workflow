@@ -46,6 +46,10 @@ function fakeContext({ withJobs = false } = {}) {
     : undefined
   const ctx = {
     get: (name) => (name === 'jobs' ? jobs : undefined),
+    inject(deps, callback) {
+      if (withJobs && deps.indexOf('jobs') !== -1) callback({ jobs })
+      return { dispose: () => undefined }
+    },
     slots: {
       inject(ownerName, install) {
         injected.push(ownerName)
@@ -109,8 +113,6 @@ test('the run panel registers on the composer dock when the jobs service exists'
   assert.equal(dock.spec.id, 'dynamic-workflow-run')
   assert.equal(dock.spec.order, 1)
   const face = dock.spec.inject()
-  assert.equal(typeof face.jobsSource, 'object')
-  assert.equal(typeof face.jobsSource.getSnapshot, 'function')
   assert.equal(typeof face.watchRows, 'function')
   assert.equal(typeof face.observe, 'function')
   assert.equal(typeof face.killJob, 'function')
