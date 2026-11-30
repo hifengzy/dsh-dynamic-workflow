@@ -97,6 +97,13 @@
 - **影响**：修订比 PRD 的理论最优略贵（纯答复型 ask 也会在写动作后转为现场）；未导入 hole/fill（生效脚本本身已含补体）与 artifact 版本（版本按 run 计）。
 - **替代方案**：给每个 ask 记录其子代理是否触碰世界——需要子代理工具面埋点，留给加固里程碑。
 
+## D16 escalation：全局子代理工具 + child→ask 绑定
+
+- **决策**：在插件里全局注册 `escalate_workflow_question`（子代理调用）与 `resolve_workflow_question`（主 agent 调用）。每次 `ask` 创建一个子代理会话，创建后立刻把 `childId → {runId, agentName, signal, questions}` 写进 `AskRegistry`；工具按 `exec.agent.id` 查绑定，非工作流子代理调用会得到明确拒绝。升级次数计在绑定上：前 3 次挂起等答复，第 4 次直接返回「按最佳判断继续」。答复经 `ResolveWorkflowQuestion` 解析一个 promise，其文本原样成为子代理的工具返回值；停止 run 时拒绝所有未答问题。
+- **理由**：DSH 没有「子代理向父会话提一个阻塞问题」的原生原语，唯一能让答复**逐字**进入子代理工具结果的方式就是给它一个会一直挂着的工具。工具注册在插件根上下文（而不是 `agent.ctx`）是为了避开「子代理开始跑但工具尚未注册」的竞态；代价是主 agent 的工具表里也多一个它不该用的工具，用拒绝文案把边界说清。`timeoutMs` 设为 24h，避免宿主的工具超时策略把「不设超时」提前掐断。
+- **影响**：`GetWorkflowRun` 的 `pendingQuestions` 为通知丢失时的兜底；待答问题不进 `userQuestions` 卡片（那是给人做选择的），而是 follow-up 通知给主 agent，由它决定回答还是 amend。
+- **替代方案**：用问题卡片直接问用户——会把「脚本级决策」和「用户决策」混在一起，且子代理不是活根会话，卡片接口会拒绝；放弃。
+
 ## D14 启停语义：卸载式清理，数据保留
 
 - **决策**：插件被禁用/移除时，已注册的命令与工具随 Cordis 上下文销毁立即消失；进行中的 run 标记 `stopped/interrupted`（进程退出亦然）；`.dsh-workflows/` 数据保留，重新启用后可经 `ListWorkflowRuns` 看到并按 `ResumeWorkflowRun` 继续。

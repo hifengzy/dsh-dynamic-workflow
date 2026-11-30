@@ -8,6 +8,7 @@
  */
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
 import { setting } from './config.js';
+import { AskRegistry } from './engine/escalation.js';
 import { WorkflowService } from './engine/service.js';
 import { askSubagent, notifyOwner, progressSinks, renderNotice, service as getService } from './harness.js';
 import { registerWorkflowTools } from './tools.js';
@@ -36,7 +37,18 @@ export function apply(ctx, config) {
     // Live settings: these are volatile Config fields, so a saved change in the
     // Plugins page applies to the next call without restarting the plugin.
     const adapter = {
-        ask: (owner, request) => askSubagent(harness, owner, request, request.runId),
+        ask: (owner, request) => askSubagent(harness, owner, request, request.runId, escalations),
+        notifyQuestion: (owner, question) => {
+            const lines = [
+                `[escalation] run ${question.runId} · 子代理「${question.agentName ?? '匿名'}」`,
+                `问题：${question.question}`,
+            ];
+            if (question.evidence !== undefined)
+                lines.push(`证据：${question.evidence}`);
+            lines.push(`question_id：${question.questionId}`);
+            lines.push('用 resolve_workflow_question(question_id, text) 回答；答复原文会成为该子代理本次工具调用的返回值。不回答就一直等待（不设超时），或 stop_workflow_run 取消。');
+            notifyOwner(owner, lines.join('\n'));
+        },
         notify: (owner, notice) => {
             // A background job already announces settlement; a direct follow-up would
             // duplicate it.
@@ -50,6 +62,8 @@ export function apply(ctx, config) {
             progressSinks.get(runId)?.(kind, text);
         },
     };
+    /** Which run/ask each child agent is serving, so escalation can find its run. */
+    const escalations = new AskRegistry();
     const service = new WorkflowService(adapter);
     harness.effect(() => () => service.dispose());
     // This plugin owns its settings page; do not let the Host generate a second one.
@@ -60,7 +74,7 @@ export function apply(ctx, config) {
     catch {
         // Older Hosts without the setting policy keep the auto behaviour.
     }
-    registerWorkflowTools(harness, config, service, {
+    registerWorkflowTools(harness, config, service, escalations, {
         loaded: (agentId) => loadedContracts.has(agentId),
         mark: (agentId) => loadedContracts.add(agentId),
     });

@@ -307,8 +307,8 @@
       "stage": "m0",
       "title": "实时交互：escalation 与 hole",
       "summary": "escalation 通知/应答/三次上限、hole 通知/填充/生效脚本改写、phase 进度与 log 流推送。",
-      "detail": "hole 通道已实现（通知载荷、补洞、同 run 继续、journal 重放）；escalation（浏览器/问题应答）属第二版。",
-      "status": "in-progress",
+      "detail": "hole 与 escalation 均已实现：洞通知/补洞/同 run 继续；子代理提问工具、答复逐字、每 ask 三次上限、无超时、快照 pendingQuestions 兜底、停止作废。单测 4 例覆盖升级链路；实机走查待补。",
+      "status": "done",
       "basis": "documented",
       "human": {
         "type": "none"

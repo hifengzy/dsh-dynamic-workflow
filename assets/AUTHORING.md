@@ -93,6 +93,8 @@ interface WorkflowReport {
 | `fill_workflow_hole` | 为等待中的洞补一段代码体，同一 run 继续 |
 | `resume_workflow_run` | 原样重放恢复一个 stopped 的 run |
 | `stop_workflow_run` | 停止运行 |
+| `escalate_workflow_question` | **子代理专用**：卡住时向 run 的主人提一个阻塞问题；答复原文就是工具返回值，不设超时，每 ask 至多 3 次 |
+| `resolve_workflow_question` | **主 agent 用**：按 `question_id` 回答子代理的提问 |
 
 **流程**：`/workflow` → 加载本合约 → 设计拓扑 → `create_workflow` → 编译诊断循环（编辑草稿 + `path` 重提）→ 确认窗 → 后台运行 → 运行中补洞／完成通知 → 需要改脚本时 `amend_workflow`。
 
@@ -110,3 +112,14 @@ interface WorkflowReport {
 - 把发现攒进数组等 `return`：run 中途失败就全丢。落地即 `report`。
 - 在 ask 文本里插值可调常量（阈值、轮数）：改它会让该 ask 与全部下游缓存失效，改放在控制流里。
 - 让子代理「自己判断测试是否通过」：用 `world.run` 的退出码。
+
+## §8 escalation：子代理卡住时怎么办
+
+子代理在任何 ask 里都可以调用 `escalate_workflow_question` 提一个**阻塞问题**——这是脚本设计不掉的逃生门：缺的事实、只有发起人能做的取舍、按现脚本不可能通过的门控。
+
+- **只挂起那一问**：兄弟子代理、脚本其余分支、run 状态照常推进；run 仍是「运行中」。
+- **不设超时**：一直等到被回答，或 run 被停止。
+- **答复逐字返回**：宿主用 `resolve_workflow_question` 提交的文本，就是该子代理这次工具调用的返回值。
+- **每 ask 至多 3 次**：第 4 次不再通知宿主，而是返回一条「按你自己的最佳判断继续」的普通结果——所以不要把同一个问题反复升级。
+- **persona 写清升级条件**：例如「若检查按现约束不可能通过，升级并如实说明，而不是编造通过」。卡住时升级是廉价动作；造假与硬磨到轮次上限才是失败的。
+- **脚本错了就 amend**：如果问题暴露的是脚本本身（门控不可能过、路由错了），任何答复都修不好它——编辑脚本走 `amend_workflow`；挂起的那条 ask 恰好落在缓存边界之外，它前面的工作零成本导入。

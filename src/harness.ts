@@ -10,6 +10,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { AskRequest, AskResponse } from './engine/runtime.js'
+import type { AskRegistry } from './engine/escalation.js'
 import type { RunNotice } from './engine/types.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -121,6 +122,7 @@ export async function askSubagent(
   owner: AgentLike,
   request: AskRequest,
   runId: string,
+  escalations: AskRegistry,
 ): Promise<AskResponse> {
   const subagents = service<SubagentRuntime>(ctx, 'subagents')
   if (subagents === undefined) throw new Error('宿主未提供 subagents 服务，无法创建子代理')
@@ -168,6 +170,17 @@ export async function askSubagent(
     // Restriction is defense in depth; a missing agent view is not fatal.
   }
 
+  // The child may call escalate_workflow_question while this ask runs; the
+  // registry is what tells that tool which run and which escalation budget it is
+  // serving. Binding happens before awaiting the result, so the window is the
+  // model's own first turn.
+  const unbind = escalations.bind(activation.childId, {
+    runId,
+    ...(request.agentName !== undefined ? { agentName: request.agentName } : {}),
+    signal: request.signal,
+    questions: 0,
+  })
+
   try {
     const result = await activation.result
     const text = result.output
@@ -187,6 +200,7 @@ export async function askSubagent(
     }
     return { text }
   } finally {
+    unbind()
     await activation.dispose().catch(() => undefined)
   }
 }

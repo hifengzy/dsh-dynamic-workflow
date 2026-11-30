@@ -31,7 +31,10 @@ under a running profile does not reload the JS already imported.
    completion arrives as a job notice — no polling.
 5. Use `get_workflow_run` for a snapshot, `fill_workflow_hole` to grow the script
    mid-run, `resume_workflow_run` / `stop_workflow_run` for the stopped lifecycle.
-6. Change a script with `amend_workflow`: it stops the predecessor, imports its
+6. A stuck subagent escalates with `escalate_workflow_question`; answer it with
+   `resolve_workflow_question` (three per ask, no timeout, answer returned
+   verbatim).
+7. Change a script with `amend_workflow`: it stops the predecessor, imports its
    settled asks and world reads (same-named subagent + byte-identical ask, in
    order), and starts a new run id. A revision's cache closes after its first
    live `world.run`; a live run can be retuned in place with only

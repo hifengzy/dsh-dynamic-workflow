@@ -37,16 +37,28 @@ function fakeContext(workspace, options = {}) {
     },
   }
   services.set('workingDirectory', { async ensure() { return workspace } })
+  const releases = []
   services.set('subagents', {
     async startActivation(spec) {
       activated.push(spec)
       if (options.askDelayMs !== undefined) await new Promise((resolve) => setTimeout(resolve, options.askDelayMs))
-      return {
-        childId: `child-${activated.length}`,
-        name: 'child',
-        result: Promise.resolve({ output: [{ type: 'text', text: `子代理回答 ${activated.length}` }], stopReason: 'completed' }),
-        dispose: async () => undefined,
-      }
+      const index = activated.length
+      let release
+      const gate = options.holdAsk === true ? new Promise((resolve) => { release = resolve }) : Promise.resolve()
+      if (release !== undefined) releases.push(release)
+      // A real child is cancelled by the run's abort signal; mirror that so a
+      // stop does not leave the fake ask pending forever.
+      const aborted = new Promise((_, reject) => {
+        const signal = spec.signal
+        if (signal === undefined) return
+        if (signal.aborted) reject(new Error('cancelled'))
+        else signal.addEventListener('abort', () => reject(new Error('cancelled')), { once: true })
+      })
+      const result = Promise.race([gate, aborted]).then(() => ({
+        output: [{ type: 'text', text: `子代理回答 ${index}` }],
+        stopReason: 'completed',
+      }))
+      return { childId: `child-${index}`, name: 'child', result, dispose: async () => undefined }
     },
   })
   const ctx = new Proxy(base, {
@@ -59,7 +71,7 @@ function fakeContext(workspace, options = {}) {
       return undefined
     },
   })
-  return { ctx, tools, commands, activated, services }
+  return { ctx, tools, commands, activated, services, releaseAll: () => { for (const release of releases.splice(0)) release() } }
 }
 
 /**
@@ -547,4 +559,154 @@ return { answer, code: gate.exitCode };
   const successor = await waitFor(tools, newRunId, exec)
   assert.equal(successor.status, 'completed', successor.error)
   assert.equal(activated.length, 2, 'the ask must run live once the revision touched the world')
+})
+
+const CHILD = (id) => ({ id, session: { id: 'child-session' }, followup() {}, inject() {} })
+
+async function waitForQuestion(tools, runId, exec) {
+  for (let i = 0; i < 200; i++) {
+    const snapshot = JSON.parse((await tools.get('get_workflow_run').execute({ run_id: runId }, exec)).data)
+    if (snapshot.pendingQuestions.length > 0) return snapshot.pendingQuestions[0]
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  throw new Error('no pending question appeared')
+}
+
+test('a subagent question suspends only its ask and the answer is returned verbatim', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-escalate-'))
+  const fake = fakeContext(workspace, { holdAsk: true })
+  const { ctx, tools } = fake
+  const { agent, messages } = makeAgent()
+  const exec = { agent, signal: new AbortController().signal }
+  apply(ctx, CONFIG)
+  await loadContract(tools, exec)
+
+  const prepared = await tools.get('create_workflow').execute(
+    { script: 'phase("问");\nconst reviewer = agent("评审员");\nconst answer = await reviewer.ask("做一个不可能通过的判断");\nreturn { answer };', name: '升级' },
+    exec,
+  )
+  const payload = JSON.parse(prepared.data)
+  const approved = await tools.get('confirm_workflow').execute({ confirmation_id: payload.confirmationId, approve: true }, exec)
+  const runId = /run id：(\S+)/.exec(approved.text)?.[1]
+  for (let i = 0; i < 200; i++) {
+    const snapshot = JSON.parse((await tools.get('get_workflow_run').execute({ run_id: runId }, exec)).data)
+    if (snapshot.agents.some((entry) => entry.state === 'busy')) break
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+
+  const childExec = { agent: CHILD('child-1'), signal: new AbortController().signal }
+  const escalating = tools.get('escalate_workflow_question').execute(
+    { question: '覆盖率只能到 94%，按哪个标准判定？', evidence: 'npm test -- --coverage 输出 94%' },
+    childExec,
+  )
+  const question = await waitForQuestion(tools, runId, exec)
+  assert.match(question.questionId, /^dwfq-/)
+  assert.equal(question.agentName, '评审员')
+  assert.match(question.question, /覆盖率/)
+  assert.match(question.evidence, /94%/)
+  // The owner session was told about it.
+  assert.ok(messages.some((message) => JSON.stringify(message).includes(question.questionId)), 'escalation notice must reach the owner')
+
+  // Only this ask is suspended: the run is still running, not terminal.
+  const during = JSON.parse((await tools.get('get_workflow_run').execute({ run_id: runId }, exec)).data)
+  assert.equal(during.status, 'running')
+
+  const resolved = await tools.get('resolve_workflow_question').execute(
+    { question_id: question.questionId, text: '94 可接受，按 94 判定。' },
+    exec,
+  )
+  assert.equal(resolved.ok, true, resolved.text)
+  const answer = await escalating
+  assert.equal(answer.text, '94 可接受，按 94 判定。')
+
+  const after = JSON.parse((await tools.get('get_workflow_run').execute({ run_id: runId }, exec)).data)
+  assert.equal(after.pendingQuestions.length, 0)
+
+  fake.releaseAll()
+  const finished = await waitFor(tools, runId, exec)
+  assert.equal(finished.status, 'completed')
+  assert.equal(finished.result.answer, '子代理回答 1')
+})
+
+test('the fourth escalation returns an ordinary result instead of waiting', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-escalate-cap-'))
+  const fake = fakeContext(workspace, { holdAsk: true })
+  const { ctx, tools } = fake
+  const { agent } = makeAgent()
+  const exec = { agent, signal: new AbortController().signal }
+  apply(ctx, CONFIG)
+  await loadContract(tools, exec)
+
+  const prepared = await tools.get('create_workflow').execute(
+    { script: 'phase("问");\nconst a = agent("问答者");\nreturn { answer: await a.ask("提问三次以上") };', name: '上限' },
+    exec,
+  )
+  const payload = JSON.parse(prepared.data)
+  const approved = await tools.get('confirm_workflow').execute({ confirmation_id: payload.confirmationId, approve: true }, exec)
+  const runId = /run id：(\S+)/.exec(approved.text)?.[1]
+  for (let i = 0; i < 200; i++) {
+    const snapshot = JSON.parse((await tools.get('get_workflow_run').execute({ run_id: runId }, exec)).data)
+    if (snapshot.agents.some((entry) => entry.state === 'busy')) break
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  const childExec = { agent: CHILD('child-1'), signal: new AbortController().signal }
+  for (let turn = 1; turn <= 3; turn++) {
+    const escalating = tools.get('escalate_workflow_question').execute({ question: `第 ${turn} 次提问` }, childExec)
+    const question = await waitForQuestion(tools, runId, exec)
+    await tools.get('resolve_workflow_question').execute({ question_id: question.questionId, text: `答复 ${turn}` }, exec)
+    assert.equal((await escalating).text, `答复 ${turn}`)
+  }
+  const fourth = await tools.get('escalate_workflow_question').execute({ question: '第 4 次提问' }, childExec)
+  assert.equal(fourth.ok, true)
+  assert.match(fourth.text, /上限/)
+  const snapshot = JSON.parse((await tools.get('get_workflow_run').execute({ run_id: runId }, exec)).data)
+  assert.equal(snapshot.pendingQuestions.length, 0, 'the capped call must not queue a question')
+
+  fake.releaseAll()
+  await waitFor(tools, runId, exec)
+})
+
+test('stopping the run voids its open question', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-escalate-stop-'))
+  const fake = fakeContext(workspace, { holdAsk: true })
+  const { ctx, tools } = fake
+  const { agent } = makeAgent()
+  const exec = { agent, signal: new AbortController().signal }
+  apply(ctx, CONFIG)
+  await loadContract(tools, exec)
+
+  const prepared = await tools.get('create_workflow').execute(
+    { script: 'phase("问");\nconst a = agent("问答者");\nreturn { answer: await a.ask("等一个决定") };', name: '停止作废' },
+    exec,
+  )
+  const payload = JSON.parse(prepared.data)
+  const approved = await tools.get('confirm_workflow').execute({ confirmation_id: payload.confirmationId, approve: true }, exec)
+  const runId = /run id：(\S+)/.exec(approved.text)?.[1]
+  for (let i = 0; i < 200; i++) {
+    const snapshot = JSON.parse((await tools.get('get_workflow_run').execute({ run_id: runId }, exec)).data)
+    if (snapshot.agents.some((entry) => entry.state === 'busy')) break
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  const childExec = { agent: CHILD('child-1'), signal: new AbortController().signal }
+  const escalating = tools.get('escalate_workflow_question').execute({ question: '会一直等下去吗' }, childExec)
+  // The stop rejects this promise while the test is still awaiting the stop;
+  // keep that rejection observed until assert.rejects attaches.
+  const observed = escalating.catch((error) => error)
+  await waitForQuestion(tools, runId, exec)
+  await tools.get('stop_workflow_run').execute({ run_id: runId, reason: 'model' }, exec)
+  assert.match(String(await observed), /作废/)
+  const stopped = JSON.parse((await tools.get('get_workflow_run').execute({ run_id: runId }, exec)).data)
+  assert.equal(stopped.status, 'stopped')
+  assert.equal(stopped.pendingQuestions.length, 0)
+})
+
+test('a non-subagent caller cannot escalate', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-escalate-other-'))
+  const { ctx, tools } = fakeContext(workspace)
+  const { agent } = makeAgent()
+  apply(ctx, CONFIG)
+  await assert.rejects(
+    () => tools.get('escalate_workflow_question').execute({ question: 'x' }, { agent, signal: new AbortController().signal }),
+    /子代理/,
+  )
 })

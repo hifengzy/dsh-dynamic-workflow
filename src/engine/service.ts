@@ -10,7 +10,7 @@
 import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { compileScript, spliceHole } from './compiler.js'
 import { Journal } from './journal.js'
 import { executeScript, holeId } from './runtime.js'
@@ -34,6 +34,7 @@ import type {
   ConfirmationPayload,
   Diagnostic,
   PendingHole,
+  PendingQuestion,
   RunNotice,
   RunSnapshot,
   RunStatus,
@@ -45,6 +46,8 @@ import { resolveInside, toWorkspacePath } from './world.js'
 export interface HostAdapter {
   ask(owner: unknown, request: AskRequest): Promise<AskResponse>
   notify(owner: unknown, notice: RunNotice): void
+  /** Push one escalation to the owning session (FR-362). */
+  notifyQuestion?(owner: unknown, question: PendingQuestion): void
   /** Optional live progress channel (job output / panel); no-op when absent. */
   progress?(runId: string, kind: 'log' | 'phase' | 'report', text: string): void
 }
@@ -123,6 +126,7 @@ export class WorkflowService {
   private readonly confirmations = new Map<string, PendingConfirmation>()
   private readonly adapters = new Map<string, LiveExecution>()
   private readonly settleWaiters = new Map<string, Array<(notice: RunNotice) => void>>()
+  private readonly questions = new Map<string, PendingQuestion & { resolve(text: string): void; reject(error: Error): void }>()
   private readonly settled = new Map<string, RunNotice>()
 
   constructor(private readonly host: HostAdapter) {}
@@ -319,6 +323,7 @@ export class WorkflowService {
       }
 
       if (record.state.status !== 'running') {
+        this.cancelQuestions(record.state.runId, 'run 已结束，问题作废')
         record.state.finishedAt = new Date().toISOString()
         await record.files.writeState(record.state)
         const notice = this.buildNotice(record)
@@ -400,6 +405,7 @@ export class WorkflowService {
       snapshot.reports = [...live.reports]
       snapshot.artifacts = [...live.artifacts]
       snapshot.presets = [...live.presets.entries()].map(([id, preset]) => ({ id, kind: preset.kind, primary: false }))
+      snapshot.pendingQuestions = this.questionsFor(live.state.runId)
       if (live.currentPhase !== undefined) snapshot.currentPhase = live.currentPhase
       if (typeof live.result !== 'undefined') snapshot.result = live.result
       return snapshot
@@ -579,6 +585,7 @@ export class WorkflowService {
     if (record === undefined) throw new Error(`run ${input.runId} 不在运行中`)
     if (record.state.status !== 'running') return { status: 'stopped', runId: input.runId, message: `该 run 已是 ${record.state.status}，无需停止。` }
     record.state.stopReason = input.reason ?? 'model'
+    this.cancelQuestions(record.state.runId, 'run 已被停止，问题作废')
     record.execution?.abort.abort()
     if (record.execution !== undefined) await record.execution.done
     if (record.state.status === 'running') {
@@ -720,6 +727,87 @@ export class WorkflowService {
       scriptPath,
       imported,
       message: `已修订并重启：取代 ${old.state.runId}（superseded，不再通知），新 run ${runId}。已导入 ${imported} 条可复用记录；完成会自动通知，无需轮询。`,
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // escalation (FR-362)
+  // -------------------------------------------------------------------------
+  /**
+   * A subagent's blocking question. Suspends only that ask: the promise stays
+   * open with no timeout until the owner answers or the run is cancelled, and
+   * the answer becomes the tool call's return value verbatim.
+   */
+  async askQuestion(input: { runId: string; agentName?: string; question: string; evidence?: string; signal: AbortSignal }): Promise<string> {
+    const record = this.runs.get(input.runId)
+    if (record === undefined) throw new Error(`问题所属的 run ${input.runId} 不在运行中`)
+    const questionId = `dwfq-${randomUUID().replace(/-/g, '').slice(0, 8)}`
+    const pending: PendingQuestion = {
+      questionId,
+      runId: input.runId,
+      question: input.question,
+      createdAt: new Date().toISOString(),
+    }
+    if (input.agentName !== undefined) pending.agentName = input.agentName
+    if (input.evidence !== undefined && input.evidence !== '') pending.evidence = input.evidence
+
+    const answer = await new Promise<string>((resolve, reject) => {
+      if (input.signal.aborted) {
+        reject(new Error('run 已停止，问题作废'))
+        return
+      }
+      const onAbort = () => {
+        this.questions.delete(questionId)
+        reject(new Error('run 已停止，问题作废'))
+      }
+      input.signal.addEventListener('abort', onAbort, { once: true })
+      this.questions.set(questionId, {
+        ...pending,
+        resolve: (text: string) => {
+          input.signal.removeEventListener('abort', onAbort)
+          this.questions.delete(questionId)
+          resolve(text)
+        },
+        reject: () => onAbort(),
+      })
+      record.journal.append('question/ask', questionId, pending)
+      this.host.notifyQuestion?.(record.owner, pending)
+      this.host.progress?.(input.runId, 'log', `子代理提问（${input.agentName ?? '匿名'}）：${input.question}`)
+    })
+    record.journal.append('question/answer', questionId, { answer })
+    return answer
+  }
+
+  /** ResolveWorkflowQuestion: the answer text becomes the ask's return value. */
+  resolveQuestion(input: { questionId: string; text: string }): { status: 'resolved' | 'unknown'; runId?: string; message: string } {
+    const pending = this.questions.get(input.questionId)
+    if (pending === undefined) {
+      return {
+        status: 'unknown',
+        message: `找不到待答问题 ${input.questionId}：可能已回答、已随 run 结束作废，或 id 不正确。先用 get_workflow_run 看 pendingQuestions。`,
+      }
+    }
+    pending.resolve(String(input.text))
+    return { status: 'resolved', runId: pending.runId, message: '已答复：该文本逐字成为子代理本次工具调用的返回值，子代理从该点继续。' }
+  }
+
+  questionsFor(runId: string): PendingQuestion[] {
+    return [...this.questions.values()]
+      .filter((question) => question.runId === runId)
+      .map(({ questionId, runId: owner, agentName, question, evidence, createdAt }) => {
+        const copy: PendingQuestion = { questionId, runId: owner, question, createdAt }
+        if (agentName !== undefined) copy.agentName = agentName
+        if (evidence !== undefined) copy.evidence = evidence
+        return copy
+      })
+  }
+
+  /** A stopped or settled run leaves no question open (no dangling ask). */
+  private cancelQuestions(runId: string, reason: string): void {
+    for (const question of [...this.questions.values()]) {
+      if (question.runId !== runId) continue
+      this.questions.delete(question.questionId)
+      question.reject(new Error(reason))
     }
   }
 

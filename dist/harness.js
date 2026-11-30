@@ -60,7 +60,7 @@ function readPackageVersion() {
  * agent is provided by replaying the prior exchanges into the prompt; structured
  * output comes from the host's `outputSchema` support.
  */
-export async function askSubagent(ctx, owner, request, runId) {
+export async function askSubagent(ctx, owner, request, runId, escalations) {
     const subagents = service(ctx, 'subagents');
     if (subagents === undefined)
         throw new Error('宿主未提供 subagents 服务，无法创建子代理');
@@ -109,6 +109,16 @@ export async function askSubagent(ctx, owner, request, runId) {
     catch {
         // Restriction is defense in depth; a missing agent view is not fatal.
     }
+    // The child may call escalate_workflow_question while this ask runs; the
+    // registry is what tells that tool which run and which escalation budget it is
+    // serving. Binding happens before awaiting the result, so the window is the
+    // model's own first turn.
+    const unbind = escalations.bind(activation.childId, {
+        runId,
+        ...(request.agentName !== undefined ? { agentName: request.agentName } : {}),
+        signal: request.signal,
+        questions: 0,
+    });
     try {
         const result = await activation.result;
         const text = result.output
@@ -131,6 +141,7 @@ export async function askSubagent(ctx, owner, request, runId) {
         return { text };
     }
     finally {
+        unbind();
         await activation.dispose().catch(() => undefined);
     }
 }

@@ -229,6 +229,7 @@ export function snapshotOf(state: RunStateFile, events: JournalEvent[]): RunSnap
     artifacts,
     presets,
     pendingHoles,
+    pendingQuestions: [],
   }
   if (state.stopReason !== undefined) snapshot.stopReason = state.stopReason
   if (state.finishedAt !== undefined) snapshot.finishedAt = state.finishedAt

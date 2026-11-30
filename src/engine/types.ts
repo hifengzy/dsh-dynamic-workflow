@@ -94,6 +94,8 @@ export type JournalKind =
   | 'artifact/declare'
   | 'hole/wait'
   | 'hole/fill'
+  | 'question/ask'
+  | 'question/answer'
   | 'error'
 
 /** Serialised artifact description in the completion payload. */
@@ -107,6 +109,16 @@ export interface ArtifactSummary {
   description?: string
   /** Path relative to the workspace for content artifacts. */
   path?: string
+}
+
+/** One blocking question a subagent put to the run's owner (FR-362). */
+export interface PendingQuestion {
+  questionId: string
+  runId: string
+  agentName?: string
+  question: string
+  evidence?: string
+  createdAt: string
 }
 
 /** One question a hole puts to the author. */
@@ -175,6 +187,7 @@ export interface RunSnapshot {
   artifacts: ArtifactSummary[]
   presets: PresetSummary[]
   pendingHoles: PendingHole[]
+  pendingQuestions: PendingQuestion[]
   result?: unknown
   error?: string
   resumedFrom?: string

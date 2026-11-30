@@ -203,6 +203,7 @@ export function snapshotOf(state, events) {
         artifacts,
         presets,
         pendingHoles,
+        pendingQuestions: [],
     };
     if (state.stopReason !== undefined)
         snapshot.stopReason = state.stopReason;

@@ -59,7 +59,7 @@ function requireAgent(exec) {
         throw new Error('该工具需要一个调用它的会话（exec.agent 为空）');
     return agent;
 }
-export function registerWorkflowTools(ctx, config, service, authoring) {
+export function registerWorkflowTools(ctx, config, service, escalations, authoring) {
     const gate = (agent) => {
         if (!setting(config.authoringGate, true))
             return;
@@ -331,6 +331,54 @@ export function registerWorkflowTools(ctx, config, service, authoring) {
         presentCall: (args) => ({ card: 'generic', title: 'Fill workflow hole', kind: 'other', rawInput: args.hole_id }),
     }));
     // -------------------------------------------------------------------------
+    // escalation (FR-362–365, UI-420–425)
+    // -------------------------------------------------------------------------
+    ctx.tools.register(defineTool({
+        name: 'escalate_workflow_question',
+        description: 'Workflow subagents only. Ask the run owner one blocking question when the task cannot proceed without a decision only the owner can make (a missing fact, a trade-off, a gate that cannot pass as written). The call waits without a timeout until answered; the answer text is your tool result verbatim. At most three escalations per ask: a fourth returns an ordinary result telling you to proceed on your own judgment.',
+        parameters: {
+            question: { type: 'string', required: true, description: 'The blocking question, in the user\'s language.' },
+            evidence: { type: 'string', description: 'What showed the problem: command output, the lines read, the numbers.' },
+        },
+        output: { schema: TEXT_OUTPUT, render: renderText },
+        // No timeout: an escalation waits for a human decision (PRD NFR-402).
+        timeoutMs: 24 * 60 * 60 * 1000,
+        async execute(args, exec) {
+            const agent = exec.agent;
+            const binding = escalations.get(agent?.id);
+            if (binding === undefined) {
+                throw new Error('escalate_workflow_question 只能由动态工作流的子代理在其 ask 中调用；主 agent 请用 resolve_workflow_question 回答待答问题。');
+            }
+            if (binding.questions >= 3) {
+                return { ok: true, text: '本 ask 的升级次数已达上限（3 次）。请按你自己的最佳判断继续，并在结果中如实说明这部分的不确定性。' };
+            }
+            binding.questions++;
+            const answer = await service.askQuestion({
+                runId: binding.runId,
+                ...(binding.agentName !== undefined ? { agentName: binding.agentName } : {}),
+                question: String(args.question),
+                ...(args.evidence !== undefined ? { evidence: args.evidence } : {}),
+                signal: binding.signal,
+            });
+            return { ok: true, text: answer };
+        },
+        presentCall: (args) => ({ card: 'generic', title: 'Escalate to the run owner', kind: 'other', rawInput: args.question }),
+    }));
+    ctx.tools.register(defineTool({
+        name: 'resolve_workflow_question',
+        description: 'Answer a workflow subagent\'s blocking question. The text you pass becomes that subagent\'s tool result verbatim and it continues from there. Use the question_id from the escalation notice or from get_workflow_run.pendingQuestions. If the script itself is wrong rather than the question being answerable, amend the script instead of answering.',
+        parameters: {
+            question_id: { type: 'string', required: true, description: 'Question id from the notice, shaped dwfq-…' },
+            text: { type: 'string', required: true, description: 'The answer, verbatim. Be decisive: the subagent cannot ask again beyond the third time.' },
+        },
+        output: { schema: TEXT_OUTPUT, render: renderText },
+        async execute({ question_id, text }) {
+            const result = service.resolveQuestion({ questionId: question_id, text });
+            return { ok: result.status === 'resolved', text: result.message };
+        },
+        presentCall: (args) => ({ card: 'generic', title: 'Resolve workflow question', kind: 'other', rawInput: args.question_id }),
+    }));
+    // -------------------------------------------------------------------------
     // lifecycle
     // -------------------------------------------------------------------------
     ctx.tools.register(defineTool({
@@ -403,6 +451,14 @@ export function renderSnapshot(snapshot) {
     }
     if (snapshot.presets.length > 0)
         lines.push(`仪表盘：${snapshot.presets.map((p) => `${p.id}(${p.kind})`).join(', ')}`);
+    if (snapshot.pendingQuestions.length > 0) {
+        lines.push('等待回答的问题：');
+        for (const question of snapshot.pendingQuestions) {
+            lines.push(`- ${question.questionId} · ${question.agentName ?? '匿名'}：${question.question}`);
+            if (question.evidence !== undefined)
+                lines.push(`  证据：${question.evidence}`);
+        }
+    }
     if (snapshot.artifacts.length > 0) {
         lines.push(`artifacts：${snapshot.artifacts.map((a) => `${a.id}(${a.kind} v${a.version}${a.primary ? ', primary' : ''})`).join(', ')}`);
     }
