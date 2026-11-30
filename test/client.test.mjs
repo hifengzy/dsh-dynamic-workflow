@@ -113,6 +113,7 @@ test('the run panel registers on the composer dock when the jobs service exists'
   assert.equal(typeof face.jobsSource.getSnapshot, 'function')
   assert.equal(typeof face.watchRows, 'function')
   assert.equal(typeof face.observe, 'function')
+  assert.equal(typeof face.killJob, 'function')
 })
 
 test('the run reader parses the tagged job lines into panel sections', () => {
@@ -163,9 +164,9 @@ test('the run panel renders a status pill for this session job', () => {
   assert.match(text, /动态工作流/)
   assert.match(text, /汇总/)
 
-  // A session with no run keeps a muted marker, so the panel stays discoverable.
+  // A session with no run keeps a muted, clickable marker, so the panel stays discoverable.
   const otherSession = Panel({ sessionId: 'session-2', jobsSource: source, watchRows: () => () => undefined, observe: () => () => undefined })
-  assert.equal(otherSession.type, 'span')
+  assert.equal(otherSession.type, 'button')
   assert.match(JSON.stringify(otherSession), /待运行/)
 })
 
@@ -175,6 +176,6 @@ test('the dock marker renders even without the jobs service', () => {
   contribution.module.apply(ctx)
   const Panel = registrations.find((entry) => entry.spec.name === 'conversation.composer.dock').component
   const marker = Panel({ sessionId: 'session-1', watchRows: () => () => undefined, observe: () => () => undefined })
-  assert.equal(marker.type, 'span')
+  assert.equal(marker.type, 'button')
   assert.match(JSON.stringify(marker), /待运行/)
 })

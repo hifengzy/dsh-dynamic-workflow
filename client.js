@@ -350,12 +350,27 @@ window.__ModuleLoader__.load({
       }, [sessionId, active && active.id])
 
       if (!active) {
-        // Idle marker: its presence alone proves the client half loaded, and it
-        // keeps the panel discoverable before the first run.
-        return h('span', {
-          style: { fontSize: '12px', color: COLORS.muted, whiteSpace: 'nowrap' },
+        const idle = h('button', {
+          type: 'button',
+          style: Object.assign({}, panelStyles.pill, { padding: '1px 7px', opacity: 0.85 }),
+          'aria-label': '动态工作流（本会话暂无运行）',
           title: '动态工作流：本会话暂无运行',
-        }, '动态工作流 · 待运行')
+          onClick: () => setOpen((value) => !value),
+        },
+          h('span', { style: Object.assign({}, panelStyles.dot, { background: COLORS.muted }) }),
+          h('span', null, '动态工作流'),
+          h('span', { style: { color: COLORS.muted } }, ' · 待运行'),
+        )
+        if (!open) return idle
+        const hint = h('div', { style: Object.assign({}, panelStyles.sheet, { maxHeight: '160px' }), role: 'dialog', 'aria-label': '动态工作流' },
+          h('div', { style: panelStyles.sheetHead },
+            h('strong', { style: { fontSize: '13px' } }, '动态工作流'),
+            h('button', { type: 'button', style: panelStyles.close, onClick: () => setOpen(false), 'aria-label': '关闭' }, '✕'),
+          ),
+          h('div', { style: { color: COLORS.muted } }, '本会话暂无工作流运行。用 /workflow 发起一次，运行中的 phase、子代理、条目与产物会显示在这里。'),
+        )
+        const idleLayer = h('div', null, h('div', { style: panelStyles.backdrop, onClick: () => setOpen(false) }), hint)
+        return h(React.Fragment, null, idle, createPortal ? createPortal(idleLayer, document.body) : hint)
       }
 
       const observed = (observedById[active.id] && observedById[active.id].text) || ''
@@ -428,10 +443,25 @@ window.__ModuleLoader__.load({
         ))
       }
 
+      const stop = active.status === 'running' && typeof props.killJob === 'function'
+        ? h('button', {
+            type: 'button',
+            style: Object.assign({}, panelStyles.chip, { cursor: 'pointer', background: 'transparent', color: COLORS.danger }),
+            onClick: async () => {
+              try {
+                await props.killJob(sessionId, active.id)
+              } catch (error) {
+                console.error('[dynamic-workflow] stop failed', error)
+              }
+            },
+          }, '停止')
+        : null
       const sheet = h('div', { style: panelStyles.sheet, role: 'dialog', 'aria-label': '动态工作流运行面板' },
         h('div', { style: panelStyles.sheetHead },
           h('strong', { style: { fontSize: '13px' } }, String(active.label || '动态工作流')),
-          h('button', { type: 'button', style: panelStyles.close, onClick: () => setOpen(false), 'aria-label': '关闭' }, '✕'),
+          h('span', { style: { display: 'inline-flex', gap: '6px', alignItems: 'center' } }, stop,
+            h('button', { type: 'button', style: panelStyles.close, onClick: () => setOpen(false), 'aria-label': '关闭' }, '✕'),
+          ),
         ),
         h('div', { style: Object.assign({}, panelStyles.row, { color: statusColor(active.status) }) },
           h('span', { style: Object.assign({}, panelStyles.dot, { background: statusColor(active.status) }) }),
@@ -501,6 +531,11 @@ window.__ModuleLoader__.load({
                 jobsSource: jobsService ? jobsService.state : undefined,
                 watchRows: (sessionId) => (jobsService ? jobsService.watchRows(sessionId) : () => undefined),
                 observe: (sessionId, id) => (jobsService ? jobsService.observe(sessionId, id) : () => undefined),
+                killJob: async (sessionId, id) => {
+                  if (!jobsService || typeof jobsService.kill !== 'function') return false
+                  const result = await jobsService.kill(sessionId, id)
+                  return Boolean(result && result.ok)
+                },
               }),
             }, RunPanel)
           })
