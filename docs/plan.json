@@ -461,8 +461,8 @@
       "stage": "m1",
       "title": "M1 数据流追踪与 phase 箭头",
       "summary": "恢复依赖图以推断确认窗 phase 箭头，并诊断「结果藏进容器/间接层」。",
-      "detail": "实现 FR-1.12 与 UI-501 的箭头推断：依赖来自脚本内数据流而非显式声明；channel、共享变量等间接数据流的边呈现口径由开放问题拍板。",
-      "status": "planned",
+      "detail": "确认窗箭头改为数据流推断：变量→产出 phase 映射、使用点归属、循环回边；无数据流边时退回源码顺序。分支内变量按行号近似（D21）。单测 2 例。",
+      "status": "done",
       "basis": "documented",
       "human": {
         "type": "none"

@@ -19,7 +19,7 @@
 | FR-1.9 仅 `ContextLimit` 可捕获 | ◐ | `ContextLimit` 已导出；ask 失败统一可捕获，未区分 provider 错误 |
 | FR-1.10 `world.run` 语义 | ✔ | 固定 argv、退出码为值、结果入 journal |
 | FR-1.11 结构编译期封闭 | ✔ | phase/命令/artifact id 进确认载荷 |
-| FR-1.12 静态数据流追踪 | ✗ | 属 M1 analyzer |
+| FR-1.12 静态数据流追踪 | ✔ | 变量→产出 phase 映射 + 使用点归属；分支内变量按行号近似（D21） |
 | FR-1.13 journal | ✔ | `.dsh-workflows/runs/<id>/journal.jsonl` |
 | FR-1.14 报告协议 | ◐ | 通知携带 return + 条目 + artifact 清单；四段式呈现由作者合约与主 agent 负责 |
 | FR-1.15 escalation | ✔ | 子代理工具 `escalate_workflow_question`；单点挂起、无超时、答复逐字、每 ask 三次上限；快照 `pendingQuestions` 兜底 |
@@ -96,7 +96,7 @@
 | UI-402 合约门 | ✔ | |
 | UI-403 保存库优先 | ✔ | `list_saved_workflows` 供主 agent 在重写前先查；工作流以会话语言描述 |
 | UI-404–408 提交/诊断/修复/确认 | ✔ | |
-| UI-409–412 确认窗 | ✔ | phase 图（结构序箭头）、命令集、全文、批准后果 |
+| UI-409–412 确认窗 | ✔ | phase 图（数据流箭头，无数据流时结构序）、命令集、全文、批准后果 |
 | UI-413–419 运行面板 | ◐ | 输入框下方「动态工作流」药丸（空闲/运行中/已完成，可停止）：phase 时间线（✓/▶/○）、子代理卡片、artifact 清单（打开＝右侧栏原生预览、复制路径）、条目流、log 尾部；preset 仪表盘已绘制 metrics/table/board/chart（UI-444/448 ✔）；仅缺 provider 等待徽标 |
 | FR-405 查询三类 | ◐ | 快照 + 列表 ✔；阻塞等待 ✗ |
 | UI-420–425 escalation | ✔ | 通知含 run id/子代理名/问题/证据/`dwfq-` id，follow-up 消息送达；单点挂起、无超时、逐字答复、快照兜底（`pendingQuestions`）均实机验证 |
@@ -139,7 +139,7 @@
 | 编号 | 状态 | 证据 |
 | --- | --- | --- |
 | AC-501 编译诊断样例 | ✔ | `test/engine.test.mjs`（行号与消息）+ 实机冒烟 |
-| AC-502 确认窗内容清单 | ◐ | 节点/命令/全文/名称/并发 ✔；箭头为结构序推断 |
+| AC-502 确认窗内容清单 | ✔ | 节点/命令/全文/名称/并发 ✔；箭头由数据流推断（D21） |
 | AC-503 缓存命中与失效 | ✔ | 单测覆盖操作一（改一条 ask，另一条命中）与操作三（首次 live `world.run` 后转现场）；实机 amend 复现「只重跑被改写的 ask」（journal 中 2 条 `from` 导入、1 条现场）。操作二由同一 hash 机制覆盖 |
 | AC-504 补洞全流程 | ◐ | 1/2/3/7 项 ✔（单测）；4/5/6 项 ✗ |
 | AC-505 amend 增量样例 | ✔ | 单测 + 实机：旧 run `superseded` 不发通知、新 run 带 `resumedFrom`、未变 ask 命中缓存；`script_unchanged` 与运行中 amend 有单测。errored→amend 未单独立例 |

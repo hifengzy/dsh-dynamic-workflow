@@ -252,3 +252,37 @@ return { ok: true };
     ['board1:false', 'report:true'],
   )
 })
+
+test('phase edges come from data flow, not source order', () => {
+  const source = `
+interface Answer { verdict: string }
+phase("取数");
+const a = agent("甲");
+const ans = await a.ask<Answer>("问一句");
+phase("独立");
+const b = agent("乙");
+await b.ask("另一句");
+phase("汇总");
+log(ans.verdict);
+return { v: ans.verdict };
+`
+  const compiled = compile(source)
+  assert.equal(compiled.ok, true, JSON.stringify(compiled.diagnostics))
+  assert.deepEqual(Array.from(compiled.manifest.phases.map((phase) => phase.name)), ['取数', '独立', '汇总'])
+  assert.deepEqual(compiled.manifest.edges, [{ from: '取数', to: '汇总' }])
+})
+
+test('independent phases without data flow fall back to source order', () => {
+  const source = `
+phase("甲段");
+const a = agent("甲");
+await a.ask("问一句");
+phase("乙段");
+const b = agent("乙");
+await b.ask("问一句");
+return { done: true };
+`
+  const compiled = compile(source)
+  assert.equal(compiled.ok, true, JSON.stringify(compiled.diagnostics))
+  assert.deepEqual(compiled.manifest.edges, [{ from: '甲段', to: '乙段' }])
+})

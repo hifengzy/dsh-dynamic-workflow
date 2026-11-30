@@ -56,6 +56,11 @@ export function analyze(source, file) {
     const holeNames = new Set();
     const phaseOccurrences = [];
     const primaryIds = new Set();
+    // Data-flow attribution for the confirmation graph (UI-501): a variable bound
+    // to an ask/world.run result remembers the phase that produced it, and a later
+    // phase reading it gains an edge from the producer.
+    const producers = new Map();
+    const flowEdges = [];
     const lineCol = (node) => {
         const pos = sf.getLineAndCharacterOfPosition(node.getStart(sf));
         return { line: pos.line + 1, column: pos.character + 1 };
@@ -79,6 +84,97 @@ export function analyze(source, file) {
         if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node))
             return node.text;
         return undefined;
+    };
+    const phaseAtLine = (line) => {
+        let found;
+        for (const occurrence of phaseOccurrences) {
+            if (occurrence.line <= line)
+                found = occurrence.name;
+            else
+                break;
+        }
+        return found;
+    };
+    const containsStep = (node) => {
+        let hit = false;
+        const visit = (child) => {
+            if (hit)
+                return;
+            if (ts.isCallExpression(child)) {
+                if (ts.isPropertyAccessExpression(child.expression) && child.expression.name.text === 'ask')
+                    hit = true;
+                if (ts.isIdentifier(child.expression) && child.expression.text === 'world') {
+                    const member = child.parent;
+                    if (ts.isPropertyAccessExpression(member) && member.name.text === 'run')
+                        hit = true;
+                }
+                if (ts.isPropertyAccessExpression(child.expression) && child.expression.name.text === 'run' && ts.isIdentifier(child.expression.expression) && child.expression.expression.text === 'world')
+                    hit = true;
+            }
+            ts.forEachChild(child, visit);
+        };
+        visit(node);
+        return hit;
+    };
+    const originPhase = (node) => {
+        if (node === undefined)
+            return undefined;
+        if (ts.isIdentifier(node))
+            return producers.get(node.text);
+        if (ts.isPropertyAccessExpression(node))
+            return originPhase(node.expression);
+        if (ts.isElementAccessExpression(node))
+            return originPhase(node.expression);
+        if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isNonNullExpression(node))
+            return originPhase(node.expression);
+        return undefined;
+    };
+    const firstProducer = (node) => {
+        if (node === undefined)
+            return undefined;
+        const direct = originPhase(node);
+        if (direct !== undefined)
+            return direct;
+        let found;
+        const visit = (child) => {
+            if (found !== undefined)
+                return;
+            if (ts.isIdentifier(child)) {
+                const phase = producers.get(child.text);
+                if (phase !== undefined) {
+                    found = phase;
+                    return;
+                }
+            }
+            ts.forEachChild(child, visit);
+        };
+        visit(node);
+        return found;
+    };
+    const addFlowEdge = (from, to) => {
+        if (from === undefined || to === undefined || from === to)
+            return;
+        if (flowEdges.some((edge) => edge.from === from && edge.to === to))
+            return;
+        flowEdges.push({ from, to });
+    };
+    const isReference = (node) => {
+        const parent = node.parent;
+        if (parent === undefined)
+            return false;
+        if ((ts.isVariableDeclaration(parent) || ts.isParameter(parent) || ts.isFunctionDeclaration(parent) || ts.isFunctionExpression(parent) || ts.isClassDeclaration(parent)) && parent.name === node)
+            return false;
+        if (ts.isPropertyAccessExpression(parent) && parent.name === node)
+            return false;
+        if (ts.isPropertyAssignment(parent) && parent.name === node)
+            return false;
+        if (ts.isPropertyDeclaration(parent) && parent.name === node)
+            return false;
+        if (ts.isMethodDeclaration(parent) && parent.name === node)
+            return false;
+        if (ts.isBindingElement(parent))
+            return false;
+        return true;
     };
     const isFunctionLike = (node) => node !== undefined && (ts.isArrowFunction(node) || ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node));
     const walk = (node, state) => {
@@ -253,6 +349,25 @@ export function analyze(source, file) {
                 }
             }
         }
+        // ---- data-flow attribution -------------------------------------------
+        if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer !== undefined) {
+            const line = lineCol(node).line;
+            if (containsStep(node.initializer)) {
+                const phase = phaseAtLine(line);
+                if (phase !== undefined)
+                    producers.set(node.name.text, phase);
+            }
+            else {
+                const inherited = firstProducer(node.initializer);
+                if (inherited !== undefined)
+                    producers.set(node.name.text, inherited);
+            }
+        }
+        if (ts.isIdentifier(node) && isReference(node)) {
+            const from = producers.get(node.text);
+            if (from !== undefined)
+                addFlowEdge(from, phaseAtLine(lineCol(node).line));
+        }
         // ---- traversal with context -----------------------------------------
         const nextLoop = state.loopDepth + (isLoopStatement(node) ? 1 : 0);
         const isFn = isFunctionLike(node);
@@ -274,7 +389,17 @@ export function analyze(source, file) {
     };
     walk(sf, { loopDepth: 0, fnDepth: 0, inFanout: false });
     manifest.phases = mergePhases(phaseOccurrences);
-    manifest.edges = inferEdges(manifest.phases);
+    manifest.edges = flowEdges.length > 0
+        ? flowEdges.map((edge) => ({ from: edge.from, to: edge.to }))
+        : inferEdges(manifest.phases);
+    const loopPhases = manifest.phases.filter((phase) => phase.loop);
+    if (loopPhases.length > 0 && manifest.edges.length > 0) {
+        const first = loopPhases[0];
+        const last = loopPhases[loopPhases.length - 1];
+        if (first.name !== last.name && !manifest.edges.some((edge) => edge.from === last.name && edge.to === first.name)) {
+            manifest.edges.push({ from: last.name, to: first.name });
+        }
+    }
     return { manifest, diagnostics };
 }
 function isPropertyName(node) {

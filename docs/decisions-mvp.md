@@ -117,6 +117,13 @@
 - **理由**：FR-345 要求片段里的命令先经用户同意；试车台没有后台运行，无法用「批准后启动」的两阶段门控，用问题卡片或显式参数是最小可行且不丢确认语义的做法。
 - **影响**：`chat` 配置下主 agent 必须自己先问用户，再带参数重调；片段内的 `run.id` 是 `dwfeval-` 一次性占位。
 
+## D21 确认窗的阶段箭头：数据流优先，结构性兜底
+
+- **决策**：分析器在遍历时记录「绑定到 ask / world.run 结果的变量 → 产出它的 phase」，后续 phase 读到这些变量（含经属性访问、括号、`const y = fn(x)` 这类一等传递）时记一条 `from → to` 边。只要有至少一条数据流边，确认窗就只画这些边；一条都没有时退回源码顺序（相邻 phase 相连）并保留循环回边。循环体里的同名 phase 仍合并为一个节点。
+- **理由**：PRD 要求「依赖来自脚本内数据流而非显式声明」（FR-1.12、UI-501），而顺序边在并发/独立阶段并存的脚本里会画出并不存在的依赖。数据流推断对直写脚本足够准；无法静态判定时退回顺序，至少不比旧行为差。
+- **影响**：分支内定义的变量跨分支使用时，按**行号**归属 phase（词法近似的已知边界）；`if` 两分支各自标记时仍以「最近的前一个标记」归属，复杂词法嵌套下箭头可能偏保守。
+- **替代方案**：完整作用域树 + 到达定义分析（更准但工作量大，留作后续）。
+
 ## D20 provider 韧性：分层 + 无限重试 + stopped:provider
 
 - **决策**：模型侧错误在 `askSubagent` 内分层，脚本永不感知。瞬态（`RATE_LIMIT`/`SERVER`/`STREAM_CLOSED`/`TIMEOUT`/`TRANSPORT`，以及 message 里的 rate limit/overload/429/5xx/网络类）→ 换一个新子代理**无限重试**，指数退避 1s→30s（`DWF_PROVIDER_RETRY_MS` 可覆盖，供测试）；重试期间 run 仍为运行中，面板显示「等待 provider」，满 20 分钟恰发一次「无需行动」提示（`DWF_PROVIDER_STALL_MS` 可覆盖）。确定性（`QUOTA`/`ACCOUNT_QUOTA`/`INVALID_CREDENTIAL`/`NO_CREDENTIAL`/`MODEL_UNSUPPORTED`/`UNKNOWN_MODEL`/`NO_ADAPTER`/`AUTH` 及 401/403/余额/套餐类文案）→ 抛 `ProviderStopError`，整运行以 `stopped` 落定、`stopReason: provider`，通知带 `provider <code>：… 修法：…` 错误块。上下文超限 → 脚本可捕获的 `ContextLimit`。

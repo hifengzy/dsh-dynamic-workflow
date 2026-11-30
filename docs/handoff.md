@@ -34,6 +34,11 @@
 - 关键坑：客户端 `ctx.get('jobs')` 返回 undefined（未声明服务不注入），必须 `ctx.inject(['jobs'], cb)`；`sidebarRight` 同理；客户端 bundle 改动后需重启 App（HMR 的 9230 通道在非 dev 模式不可用）。
 - artifact 行带**存储副本**路径（`.dsh-workflows/runs/<id>/artifacts/<id>/v<N>/…`），「打开」经 `ctx.sidebarRight.openResource('dsh-resource://file/session/<sessionId>/<path>')` 复用原生预览；另有「复制路径」。
 
+## 阶段箭头（单测验证）
+
+- 确认窗的箭头改为**数据流推断**：绑定 ask/world.run 结果的变量记住产出 phase，后续 phase 读到它就连边；无任何数据流边时退回源码顺序。样例：三阶段脚本（取数/独立/汇总）只得到 `取数 → 汇总` 一条边，独立阶段不连线。
+- 已知边界：分支内变量的归属按行号近似（D21）。
+
 ## provider 韧性（单测验证）
 
 - 瞬态错误：`askSubagent` 内换新子代理无限重试，指数退避；重试期间 `providerWaiting` 进快照、面板显示「等待 provider」；满 20 分钟恰一次「无需行动」提示（`DWF_PROVIDER_STALL_MS` 供测试覆盖）。

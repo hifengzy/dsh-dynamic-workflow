@@ -75,6 +75,11 @@ export function analyze(source: string, file: string): AnalyzeResult {
   const holeNames = new Set<string>()
   const phaseOccurrences: Array<{ name: string; loop: boolean; line: number }> = []
   const primaryIds = new Set<string>()
+  // Data-flow attribution for the confirmation graph (UI-501): a variable bound
+  // to an ask/world.run result remembers the phase that produced it, and a later
+  // phase reading it gains an edge from the producer.
+  const producers = new Map<string, string>()
+  const flowEdges: Array<{ from: string; to: string }> = []
 
   const lineCol = (node: ts.Node) => {
     const pos = sf.getLineAndCharacterOfPosition(node.getStart(sf))
@@ -98,6 +103,75 @@ export function analyze(source: string, file: string): AnalyzeResult {
     if (node === undefined) return undefined
     if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text
     return undefined
+  }
+
+  const phaseAtLine = (line: number): string | undefined => {
+    let found: string | undefined
+    for (const occurrence of phaseOccurrences) {
+      if (occurrence.line <= line) found = occurrence.name
+      else break
+    }
+    return found
+  }
+  const containsStep = (node: ts.Node): boolean => {
+    let hit = false
+    const visit = (child: ts.Node): void => {
+      if (hit) return
+      if (ts.isCallExpression(child)) {
+        if (ts.isPropertyAccessExpression(child.expression) && child.expression.name.text === 'ask') hit = true
+        if (ts.isIdentifier(child.expression) && child.expression.text === 'world') {
+          const member = child.parent
+          if (ts.isPropertyAccessExpression(member) && member.name.text === 'run') hit = true
+        }
+        if (ts.isPropertyAccessExpression(child.expression) && child.expression.name.text === 'run' && ts.isIdentifier(child.expression.expression) && child.expression.expression.text === 'world') hit = true
+      }
+      ts.forEachChild(child, visit)
+    }
+    visit(node)
+    return hit
+  }
+  const originPhase = (node: ts.Node | undefined): string | undefined => {
+    if (node === undefined) return undefined
+    if (ts.isIdentifier(node)) return producers.get(node.text)
+    if (ts.isPropertyAccessExpression(node)) return originPhase(node.expression)
+    if (ts.isElementAccessExpression(node)) return originPhase(node.expression)
+    if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isNonNullExpression(node)) return originPhase(node.expression)
+    return undefined
+  }
+  const firstProducer = (node: ts.Node | undefined): string | undefined => {
+    if (node === undefined) return undefined
+    const direct = originPhase(node)
+    if (direct !== undefined) return direct
+    let found: string | undefined
+    const visit = (child: ts.Node): void => {
+      if (found !== undefined) return
+      if (ts.isIdentifier(child)) {
+        const phase = producers.get(child.text)
+        if (phase !== undefined) {
+          found = phase
+          return
+        }
+      }
+      ts.forEachChild(child, visit)
+    }
+    visit(node)
+    return found
+  }
+  const addFlowEdge = (from: string | undefined, to: string | undefined): void => {
+    if (from === undefined || to === undefined || from === to) return
+    if (flowEdges.some((edge) => edge.from === from && edge.to === to)) return
+    flowEdges.push({ from, to })
+  }
+  const isReference = (node: ts.Identifier): boolean => {
+    const parent = node.parent
+    if (parent === undefined) return false
+    if ((ts.isVariableDeclaration(parent) || ts.isParameter(parent) || ts.isFunctionDeclaration(parent) || ts.isFunctionExpression(parent) || ts.isClassDeclaration(parent)) && parent.name === node) return false
+    if (ts.isPropertyAccessExpression(parent) && parent.name === node) return false
+    if (ts.isPropertyAssignment(parent) && parent.name === node) return false
+    if (ts.isPropertyDeclaration(parent) && parent.name === node) return false
+    if (ts.isMethodDeclaration(parent) && parent.name === node) return false
+    if (ts.isBindingElement(parent)) return false
+    return true
   }
 
   const isFunctionLike = (node: ts.Node | undefined): boolean =>
@@ -273,6 +347,22 @@ export function analyze(source: string, file: string): AnalyzeResult {
       }
     }
 
+    // ---- data-flow attribution -------------------------------------------
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer !== undefined) {
+      const line = lineCol(node).line
+      if (containsStep(node.initializer)) {
+        const phase = phaseAtLine(line)
+        if (phase !== undefined) producers.set(node.name.text, phase)
+      } else {
+        const inherited = firstProducer(node.initializer)
+        if (inherited !== undefined) producers.set(node.name.text, inherited)
+      }
+    }
+    if (ts.isIdentifier(node) && isReference(node)) {
+      const from = producers.get(node.text)
+      if (from !== undefined) addFlowEdge(from, phaseAtLine(lineCol(node).line))
+    }
+
     // ---- traversal with context -----------------------------------------
     const nextLoop = state.loopDepth + (isLoopStatement(node) ? 1 : 0)
     const isFn = isFunctionLike(node as ts.Node)
@@ -297,7 +387,17 @@ export function analyze(source: string, file: string): AnalyzeResult {
   walk(sf, { loopDepth: 0, fnDepth: 0, inFanout: false })
 
   manifest.phases = mergePhases(phaseOccurrences)
-  manifest.edges = inferEdges(manifest.phases)
+  manifest.edges = flowEdges.length > 0
+    ? flowEdges.map((edge) => ({ from: edge.from, to: edge.to }))
+    : inferEdges(manifest.phases)
+  const loopPhases = manifest.phases.filter((phase) => phase.loop)
+  if (loopPhases.length > 0 && manifest.edges.length > 0) {
+    const first = loopPhases[0]
+    const last = loopPhases[loopPhases.length - 1]
+    if (first.name !== last.name && !manifest.edges.some((edge) => edge.from === last.name && edge.to === first.name)) {
+      manifest.edges.push({ from: last.name, to: first.name })
+    }
+  }
   return { manifest, diagnostics }
 }
 
