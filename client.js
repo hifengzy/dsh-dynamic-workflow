@@ -327,16 +327,24 @@ window.__ModuleLoader__.load({
       const observedById = (snapshot && snapshot.observed) || {}
       const sessionId = props.sessionId || (props.session && (props.session.id || props.session.sessionId))
       const [open, setOpen] = React.useState(false)
+      const watched = Object.keys(rowsBySession)
+      const allRows = []
+      for (const id of watched) for (const row of rowsBySession[id] || []) allRows.push(row)
+      const isOurs = (row) => row.kind === 'workflow' && String(row.label || '').indexOf('动态工作流') !== -1
+      const scopedRows = (sessionId ? rowsBySession[sessionId] || [] : []).filter(isOurs)
+      // The native job list keeps this session's roster open, so a workflow job
+      // is visible even when this slot never learns its session id.
+      const rows = scopedRows.length > 0 ? scopedRows : allRows.filter(isOurs)
       if (!panelRendered) {
         panelRendered = true
-        console.info('[dynamic-workflow] panel rendered', {
-          hasSession: Boolean(sessionId),
-          sessions: Object.keys(rowsBySession).length,
-        })
+        const kinds = []
+        for (const row of allRows) if (kinds.indexOf(row.kind) === -1) kinds.push(row.kind)
+        console.info(
+          '[dynamic-workflow] panel session=' + String(sessionId) + ' props=' + Object.keys(props).join(',') +
+          ' watched=' + watched.join('|') +
+          ' rows=' + String(allRows.length) + ' workflowRows=' + String(rows.length) + ' kinds=' + kinds.join(','),
+        )
       }
-      const rows = (rowsBySession[sessionId] || []).filter(
-        (row) => row.kind === 'workflow' && String(row.label || '').indexOf('动态工作流') !== -1,
-      )
       const running = rows.filter((row) => row.status === 'running')
       const active = running.length > 0 ? running[running.length - 1] : rows[rows.length - 1]
 
@@ -512,17 +520,17 @@ window.__ModuleLoader__.load({
         }
         // A visible diagnostic: `info` survives the default DevTools levels, so
         // the console answers "did the client half load?" without a run.
-        console.info('[dynamic-workflow] client loaded', {
-          hasJobs: Boolean(jobsService),
-          canWatch: Boolean(jobsService && typeof jobsService.watchRows === 'function'),
-          hasState: Boolean(jobsService && jobsService.state),
-        })
+        console.info(
+          '[dynamic-workflow] client loaded hasJobs=' + String(Boolean(jobsService)) +
+          ' canWatch=' + String(Boolean(jobsService && typeof jobsService.watchRows === 'function')) +
+          ' hasState=' + String(Boolean(jobsService && jobsService.state)),
+        )
 
         // The dock entry registers even when the jobs service is absent, so the
         // marker doubles as a probe for slot registration itself.
         try {
           ctx.slots.inject('conversation.composer.dock', () => {
-            console.info('[dynamic-workflow] dock entry registering', { hasJobs: Boolean(jobsService) })
+            console.info('[dynamic-workflow] dock entry registering hasJobs=' + String(Boolean(jobsService)))
             return ctx.slots.register({
               name: 'conversation.composer.dock',
               id: PANEL_ID,
