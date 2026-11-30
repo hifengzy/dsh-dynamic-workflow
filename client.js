@@ -263,9 +263,37 @@ window.__ModuleLoader__.load({
           else agents.set(rest, 'idle')
           continue
         }
-        if (line.startsWith('[artifact] ')) { artifacts.push(line.slice(11).trim()); continue }
-        if (line.startsWith('[preset] ')) { presets.push(line.slice(9).trim()); continue }
-        if (line.startsWith('[report]')) { reports.push(line.slice(8).trim()); continue }
+        if (line.startsWith('[artifact] ')) { artifacts.push(parseArtifactLine(line.slice(11).trim())); continue }
+        if (line.startsWith('[preset] ')) {
+          const rest = line.slice(9).trim()
+          const first = rest.indexOf(' ')
+          const second = first >= 0 ? rest.indexOf(' ', first + 1) : -1
+          const id = first >= 0 ? rest.slice(0, first) : rest
+          const kind = second >= 0 ? rest.slice(first + 1, second) : first >= 0 ? rest.slice(first + 1) : ''
+          const specText = second >= 0 ? rest.slice(second + 1) : ''
+          let spec
+          try {
+            spec = specText === '' ? undefined : JSON.parse(specText)
+          } catch {
+            spec = undefined
+          }
+          presets.push({ id, kind, spec, raw: rest })
+          continue
+        }
+        if (line.startsWith('[report] ')) {
+          const rest = line.slice(9).trim()
+          const space = rest.indexOf(' ')
+          const tag = space >= 0 ? rest.slice(0, space) : '-'
+          const itemText = space >= 0 ? rest.slice(space + 1) : ''
+          let item
+          try {
+            item = JSON.parse(itemText)
+          } catch {
+            item = itemText
+          }
+          reports.push({ tag, item, raw: itemText })
+          continue
+        }
         logs.push(line)
       }
       return {
@@ -302,6 +330,17 @@ window.__ModuleLoader__.load({
         border: `1px solid ${COLORS.line}`, fontSize: '11px', margin: '0 4px 4px 0',
       },
       mono: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: '11px', whiteSpace: 'pre-wrap', wordBreak: 'break-word' },
+      tileRow: { display: 'flex', flexWrap: 'wrap', gap: '6px' },
+      tile: { border: `1px solid ${COLORS.line}`, borderRadius: '8px', padding: '5px 8px', minWidth: '72px' },
+      tileValue: { fontSize: '15px', fontWeight: 600, lineHeight: 1.2 },
+      tileLabel: { color: COLORS.muted, fontSize: '10px' },
+      table: { width: '100%', borderCollapse: 'collapse', fontSize: '11px' },
+      th: { textAlign: 'left', color: COLORS.muted, fontWeight: 500, padding: '2px 4px', borderBottom: `1px solid ${COLORS.line}` },
+      td: { padding: '2px 4px', borderBottom: `1px solid ${COLORS.line}`, verticalAlign: 'top' },
+      board: { display: 'flex', gap: '6px', overflowX: 'auto' },
+      boardColumn: { flex: '0 0 96px', border: `1px solid ${COLORS.line}`, borderRadius: '8px', padding: '4px' },
+      boardHead: { color: COLORS.muted, fontSize: '10px', marginBottom: '4px' },
+      card: { border: `1px solid ${COLORS.line}`, borderRadius: '6px', padding: '2px 4px', marginBottom: '4px', fontSize: '10px' },
       close: { border: 'none', background: 'transparent', color: COLORS.muted, cursor: 'pointer', fontSize: '14px', lineHeight: 1 },
     }
 
@@ -318,6 +357,127 @@ window.__ModuleLoader__.load({
       createPortal = undefined
     }
 
+    /** `id kind vN[ primary] <bytes>B [title] [path]` with the title/path kept opaque. */
+    function parseArtifactLine(text) {
+      const parts = text.split(' ')
+      const id = parts[0] || ''
+      const kind = parts[1] || ''
+      const version = (parts[2] || '').replace(/^v/, '')
+      const primary = parts.indexOf('primary') !== -1
+      const bytesPart = parts.find((part) => /^\d+B$/.test(part)) || ''
+      const bytes = bytesPart === '' ? 0 : Number(bytesPart.slice(0, -1))
+      const titleParts = []
+      let path = ''
+      for (const part of parts.slice(3)) {
+        if (part === 'primary' || /^\d+B$/.test(part)) continue
+        if (part.indexOf('/') !== -1 || /\.(md|txt|json|html|png|jpg|jpeg|svg|csv|pdf)$/i.test(part)) {
+          path = part
+          continue
+        }
+        if (path === '') titleParts.push(part)
+      }
+      return { id, kind, version, primary, bytes, title: titleParts.join(' '), path, raw: text }
+    }
+
+    /** Read a dot path from a reported item (`timing.after`). */
+    function fieldValue(item, field) {
+      if (item === null || typeof item !== 'object') return undefined
+      let cursor = item
+      for (const key of String(field).split('.')) {
+        if (cursor === null || typeof cursor !== 'object') return undefined
+        cursor = cursor[key]
+      }
+      return cursor
+    }
+
+    function displayValue(value, unit) {
+      if (value === undefined) return '—'
+      if (value === null) return 'null'
+      if (typeof value === 'number') return unit ? `${Number(value.toFixed(3))}${unit}` : String(Number(value.toFixed(3)))
+      if (typeof value === 'object') return JSON.stringify(value)
+      return unit ? `${String(value)}${unit}` : String(value)
+    }
+
+    /**
+     * Fold report items tagged with one preset into the shape its spec draws:
+     * metrics read the latest item that has the field, tables/boards key rows,
+     * charts collect numeric points. Unknown specs degrade to a raw list.
+     */
+    function presetData(preset, reports) {
+      const items = []
+      for (const report of reports) {
+        if (report.tag !== preset.id) continue
+        items.push(report.item)
+      }
+      const spec = preset.spec && typeof preset.spec === 'object' ? preset.spec : {}
+      const data = { items, kind: preset.kind, spec, metrics: [], rows: [], columns: [], points: [] }
+      if (preset.kind === 'metrics' && Array.isArray(spec.metrics)) {
+        for (const field of spec.metrics) {
+          let latest
+          for (const item of items) {
+            const value = fieldValue(item, field.field)
+            if (value !== undefined) latest = value
+          }
+          data.metrics.push({ label: field.label || field.field, value: latest, unit: field.unit })
+        }
+        return data
+      }
+      if (preset.kind === 'table' && Array.isArray(spec.columns)) {
+        data.columns = spec.columns
+        const rows = []
+        const byKey = new Map()
+        for (const item of items) {
+          const key = spec.key === undefined ? undefined : fieldValue(item, spec.key)
+          const row = { item, key: key === undefined ? undefined : String(key), cells: spec.columns.map((column) => fieldValue(item, column.field)) }
+          if (row.key !== undefined && byKey.has(row.key)) {
+            rows[byKey.get(row.key)] = row
+          } else {
+            if (row.key !== undefined) byKey.set(row.key, rows.length)
+            rows.push(row)
+          }
+        }
+        data.rows = rows.slice(-50)
+        return data
+      }
+      if (preset.kind === 'board') {
+        const columns = Array.isArray(spec.columns) ? spec.columns : []
+        const cards = new Map()
+        for (const item of items) {
+          const key = String(fieldValue(item, spec.key) ?? '')
+          const status = String(fieldValue(item, spec.status) ?? '')
+          const title = spec.cardTitle === undefined ? key : displayValue(fieldValue(item, spec.cardTitle))
+          cards.set(key, { key, title, status })
+        }
+        data.columns = columns.map((name) => ({
+          name,
+          cards: [...cards.values()].filter((card) => card.status === name),
+        }))
+        const other = [...cards.values()].filter((card) => columns.indexOf(card.status) === -1)
+        if (other.length > 0) data.columns.push({ name: '其他', cards: other })
+        return data
+      }
+      if (preset.kind === 'chart') {
+        const xs = []
+        const series = Array.isArray(spec.y) ? spec.y : spec.y === undefined ? [] : [spec.y]
+        for (const item of items) {
+          const x = Number(fieldValue(item, spec.x && spec.x.field))
+          if (!Number.isFinite(x)) continue
+          xs.push(x)
+          for (const field of series) {
+            const y = Number(fieldValue(item, field.field))
+            data.points.push({ x, y: Number.isFinite(y) ? y : null, field: field.field })
+          }
+        }
+        data.xMin = xs.length > 0 ? Math.min(...xs) : 0
+        data.xMax = xs.length > 0 ? Math.max(...xs) : 1
+        const ys = data.points.map((point) => point.y).filter((y) => y !== null)
+        data.yMin = ys.length > 0 ? Math.min(...ys) : 0
+        data.yMax = ys.length > 0 ? Math.max(...ys) : 1
+        return data
+      }
+      return data
+    }
+
     function useJobsSnapshot(source) {
       const [snapshot, setSnapshot] = React.useState(() => (source && typeof source.getSnapshot === 'function' ? source.getSnapshot() : { rows: {}, observed: {} }))
       React.useEffect(() => {
@@ -325,6 +485,49 @@ window.__ModuleLoader__.load({
         return source.subscribe(() => setSnapshot(source.getSnapshot()))
       }, [source])
       return snapshot
+    }
+
+    /** Draw one declared preset from its tagged report items. */
+    function renderPreset(preset, reports) {
+      const data = presetData(preset, reports)
+      const head = h('div', { style: panelStyles.sectionTitle },
+        (data.spec.title || preset.id) + ' · ' + preset.kind + (data.kind === preset.kind ? '' : '') )
+      let body
+      if (data.metrics.length > 0) {
+        body = h('div', { style: panelStyles.tileRow }, data.metrics.map((metric) => h('div', { key: metric.label, style: panelStyles.tile },
+          h('div', { style: panelStyles.tileValue }, displayValue(metric.value, metric.unit)),
+          h('div', { style: panelStyles.tileLabel }, metric.label),
+        )))
+      } else if (data.columns.length > 0 && preset.kind === 'table') {
+        body = h('table', { style: panelStyles.table },
+          h('thead', null, h('tr', null, data.columns.map((column) => h('th', { key: column.field, style: panelStyles.th }, column.label || column.field)))),
+          h('tbody', null, data.rows.map((row, position) => h('tr', { key: 'row-' + position },
+            row.cells.map((cell, index) => h('td', { key: 'cell-' + index, style: panelStyles.td }, displayValue(cell, data.columns[index].unit))),
+          ))),
+        )
+      } else if (data.columns.length > 0 && preset.kind === 'board') {
+        body = h('div', { style: panelStyles.board }, data.columns.map((column) => h('div', { key: column.name, style: panelStyles.boardColumn },
+          h('div', { style: panelStyles.boardHead }, column.name + ' · ' + column.cards.length),
+          column.cards.map((card) => h('div', { key: card.key, style: panelStyles.card, title: card.key }, card.title)),
+        )))
+      } else if (preset.kind === 'chart' && data.points.length > 0) {
+        const width = 300
+        const height = 110
+        const pad = 8
+        const spanX = data.xMax - data.xMin || 1
+        const spanY = data.yMax - data.yMin || 1
+        const points = data.points.filter((point) => point.y !== null)
+        const xOf = (value) => pad + ((value - data.xMin) / spanX) * (width - pad * 2)
+        const yOf = (value) => height - pad - ((value - data.yMin) / spanY) * (height - pad * 2)
+        const polyline = points.map((point) => xOf(point.x) + ',' + yOf(point.y)).join(' ')
+        body = h('svg', { width, height, viewBox: '0 0 ' + width + ' ' + height, style: { display: 'block' } },
+          h('polyline', { points: polyline, fill: 'none', stroke: COLORS.accent, strokeWidth: 1.5 }),
+          points.map((point, position) => h('circle', { key: 'point-' + position, cx: xOf(point.x), cy: yOf(point.y), r: 2, fill: COLORS.accent })),
+        )
+      } else {
+        body = h('div', { style: panelStyles.mono }, data.items.map((item) => JSON.stringify(item)).join('\n') || '（暂无条目）')
+      }
+      return h('div', { key: 'preset-' + preset.id, style: { marginBottom: '6px' } }, head, body)
     }
 
     function PanelBody(props) {
@@ -436,13 +639,33 @@ window.__ModuleLoader__.load({
       if (parsed.artifacts.length > 0) {
         sections.push(h('div', { key: 'artifacts', style: panelStyles.section },
           h('div', { style: panelStyles.sectionTitle }, 'artifact'),
-          parsed.artifacts.map((line, position) => h('div', { key: 'artifact-' + position, style: Object.assign({}, panelStyles.row, panelStyles.mono) }, line)),
+          parsed.artifacts.map((artifact, position) => {
+            const label = artifact.id + ' · ' + artifact.kind + ' v' + artifact.version +
+              (artifact.primary ? ' · primary' : '') + ' · ' + artifact.bytes + 'B' +
+              (artifact.title ? ' · ' + artifact.title : '')
+            const copyPath = artifact.path
+              ? h('button', {
+                  key: 'copy',
+                  type: 'button',
+                  style: Object.assign({}, panelStyles.chip, { cursor: 'pointer', marginLeft: '4px' }),
+                  title: '复制路径：' + artifact.path,
+                  onClick: () => {
+                    try {
+                      navigator.clipboard.writeText(artifact.path)
+                    } catch (error) {
+                      console.error('[dynamic-workflow] copy failed', error)
+                    }
+                  },
+                }, '复制路径')
+              : null
+            return h('div', { key: 'artifact-' + position, style: Object.assign({}, panelStyles.row, panelStyles.mono) }, label, copyPath)
+          }),
         ))
       }
       if (parsed.presets.length > 0) {
         sections.push(h('div', { key: 'presets', style: panelStyles.section },
           h('div', { style: panelStyles.sectionTitle }, '仪表盘'),
-          parsed.presets.map((line, position) => h('div', { key: 'preset-' + position, style: Object.assign({}, panelStyles.row, panelStyles.mono) }, line)),
+          parsed.presets.map((preset) => renderPreset(preset, parsed.reports)),
         ))
       }
       if (parsed.reports.length > 0) {
@@ -567,8 +790,10 @@ window.__ModuleLoader__.load({
 
     return {
       inject: ['slots'],
-      // Test seam: the parsing contract is unit-tested without a browser.
+      // Test seam: the parsing/projection contracts are unit-tested without a browser.
       __parseJobText: parseJobText,
+      __presetData: presetData,
+      __parseArtifactLine: parseArtifactLine,
       apply(ctx) {
         console.info('[dynamic-workflow] apply start')
         try {

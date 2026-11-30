@@ -128,9 +128,9 @@ test('the run reader parses the tagged job lines into panel sections', () => {
       '[agent] 调研员 busy',
       '[agent] 调研员 idle',
       '[agent] 评审 员 busy',
-      '[artifact] report markdown v1 primary 12B 报告',
-      '[preset] board1 board',
-      '[report] board1 {"id":"x"}',
+      '[artifact] report markdown v1 primary 12B 报告 docs/report.md',
+      '[preset] board1 board {"key":"k","status":"s","columns":["todo","done"]}',
+      '[report] board1 {"k":"a","s":"todo"}',
       '普通日志一行',
       '[phase] 汇总',
     ].join('\n'),
@@ -140,9 +140,20 @@ test('the run reader parses the tagged job lines into panel sections', () => {
     { name: '调研员', state: 'idle' },
     { name: '评审 员', state: 'busy' },
   ])
-  assert.deepEqual(parsed.artifacts, ['report markdown v1 primary 12B 报告'])
-  assert.deepEqual(parsed.presets, ['board1 board'])
-  assert.deepEqual(parsed.reports, ['board1 {"id":"x"}'])
+  assert.equal(parsed.artifacts.length, 1)
+  assert.equal(parsed.artifacts[0].id, 'report')
+  assert.equal(parsed.artifacts[0].kind, 'markdown')
+  assert.equal(parsed.artifacts[0].version, '1')
+  assert.equal(parsed.artifacts[0].primary, true)
+  assert.equal(parsed.artifacts[0].bytes, 12)
+  assert.equal(parsed.artifacts[0].path, 'docs/report.md')
+  assert.equal(parsed.presets.length, 1)
+  assert.equal(parsed.presets[0].id, 'board1')
+  assert.equal(parsed.presets[0].kind, 'board')
+  assert.equal(parsed.presets[0].spec.key, 'k')
+  assert.equal(parsed.reports.length, 1)
+  assert.equal(parsed.reports[0].tag, 'board1')
+  assert.deepEqual(parsed.reports[0].item, { k: 'a', s: 'todo' })
   assert.deepEqual(parsed.logs, ['普通日志一行'])
 })
 
@@ -186,4 +197,60 @@ test('the dock marker renders even without the jobs service', () => {
   const marker = Panel({ sessionId: 'session-1', watchRows: () => () => undefined, observe: () => () => undefined })
   assert.equal(marker.type, 'button')
   assert.match(JSON.stringify(marker), /待运行/)
+})
+
+test('preset projections fold tagged report items', () => {
+  const contribution = loadClient()
+  const project = contribution.module.__presetData
+  const field = (item, pathValue) => pathValue
+
+  const metrics = JSON.parse(JSON.stringify(project(
+    { id: 'm', kind: 'metrics', spec: { metrics: [{ field: 't', label: '耗时', unit: 'ms' }] } },
+    [
+      { tag: 'm', item: { t: 5 } },
+      { tag: 'm', item: { other: 1 } },
+      { tag: 'm', item: { t: 9 } },
+      { tag: 'x', item: { t: 100 } },
+    ],
+  )))
+  assert.equal(metrics.metrics.length, 1)
+  assert.equal(metrics.metrics[0].value, 9)
+
+  const table = JSON.parse(JSON.stringify(project(
+    { id: 't', kind: 'table', spec: { key: 'id', columns: [{ field: 'id' }, { field: 'status' }] } },
+    [
+      { tag: 't', item: { id: 'a', status: 'old' } },
+      { tag: 't', item: { id: 'b', status: 'new' } },
+      { tag: 't', item: { id: 'a', status: 'done' } },
+    ],
+  )))
+  assert.equal(table.rows.length, 2)
+  assert.deepEqual(table.rows[0].cells, ['a', 'done'])
+  assert.deepEqual(table.rows[1].cells, ['b', 'new'])
+
+  const board = JSON.parse(JSON.stringify(project(
+    { id: 'b', kind: 'board', spec: { key: 'id', status: 'phase', columns: ['todo', 'done'] } },
+    [
+      { tag: 'b', item: { id: 'one', phase: 'todo' } },
+      { tag: 'b', item: { id: 'two', phase: 'done' } },
+      { tag: 'b', item: { id: 'three', phase: 'later' } },
+    ],
+  )))
+  assert.equal(board.columns.length, 3)
+  assert.deepEqual(board.columns[0].cards.map((card) => card.key), ['one'])
+  assert.deepEqual(board.columns[1].cards.map((card) => card.key), ['two'])
+  assert.deepEqual(board.columns[2].cards.map((card) => card.key), ['three'])
+
+  const chart = JSON.parse(JSON.stringify(project(
+    { id: 'c', kind: 'chart', spec: { x: { field: 'n' }, y: { field: 'v' } } },
+    [
+      { tag: 'c', item: { n: 1, v: 10 } },
+      { tag: 'c', item: { n: 2, v: 30 } },
+    ],
+  )))
+  assert.equal(chart.points.length, 2)
+  assert.equal(chart.xMin, 1)
+  assert.equal(chart.xMax, 2)
+  assert.equal(chart.yMin, 10)
+  assert.equal(chart.yMax, 30)
 })

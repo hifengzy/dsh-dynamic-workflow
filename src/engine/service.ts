@@ -364,7 +364,7 @@ export class WorkflowService {
         this.emitProgress(
           record.state.runId,
           'log',
-          `[report]${event.artifactId !== undefined ? ` ${event.artifactId}` : ''} ${safeStringify(event.item)}`,
+          `[report] ${event.artifactId !== undefined ? event.artifactId : '-'} ${safeStringify(event.item)}`,
         )
         break
       case 'agent':
@@ -379,14 +379,21 @@ export class WorkflowService {
         this.emitProgress(
           record.state.runId,
           'log',
-          `[artifact] ${event.summary.id} ${event.summary.kind} v${event.summary.version}${event.summary.primary ? ' primary' : ''} ${event.summary.bytes}B${event.summary.title !== undefined ? ` ${event.summary.title}` : ''}`,
+          `[artifact] ${event.summary.id} ${event.summary.kind} v${event.summary.version}${event.summary.primary ? ' primary' : ''} ${event.summary.bytes}B${event.summary.title !== undefined ? ` ${event.summary.title}` : ''}${event.summary.path !== undefined ? ` ${event.summary.path}` : ''}`,
         )
         void record.files.writeState(record.state)
         break
       }
       case 'preset':
         record.presets.set(event.id, { kind: event.kind, spec: event.spec })
-        this.emitProgress(record.state.runId, 'log', `[preset] ${event.id} ${event.kind}`)
+        let specText = ''
+        try {
+          specText = JSON.stringify(event.spec ?? null)
+        } catch {
+          specText = 'null'
+        }
+        if (specText.length > 4000) specText = `${specText.slice(0, 4000)}…`
+        this.emitProgress(record.state.runId, 'log', `[preset] ${event.id} ${event.kind} ${specText}`)
         break
       case 'hole/wait':
         if (!record.pendingHoles.some((h) => h.holeId === event.hole.holeId)) record.pendingHoles.push(event.hole)
