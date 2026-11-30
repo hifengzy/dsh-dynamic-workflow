@@ -21,10 +21,11 @@
   6. **用户会话验收（人工）**：`/workflow` 出现在斜杠菜单、问题卡片式确认窗正常弹出；用户提交的「项目进度与下一步调研」真实运行 `completed`（6 phase、8 次子代理 ask、`progress-report` markdown v1 primary 7,640 字节、四字段报告 return，无 error）。
   7. **设置面板验收（人工）**：插件详情页插件行出现配置箭头，点开后 6 个设置项齐全、可保存；保存结果落进 profile 的 `cordis.patch.yml`（`- id: dynamic-workflow` 行下出现 `config:`）。
   8. **escalation 实机验证（第三轮）**：子代理调用问答工具 → 宿主收到 `[escalation] … question_id：dwfq-ba53cc1d` → 快照 `pendingQuestions` 命中（run 保持 running、子代理 busy）→ `resolve_workflow_question` 答复「用 A 标准」→ run `completed`，`return.answer` 逐字等于该答复、pendingQuestions 清空，无报错。
-  9. **试车台与保存库实机验证（第四轮）**：`eval_workflow_snippet` 返回 2 行 log 与 `run.id = dwfeval-e4b2655ffc`（前缀正确）、不落盘；带 `confirm_world_run=true` 的片段执行 `world.run` 返回 `bench-ok`。`save_workflow`（global）写入 `~/.dsh/workflows/smoke-greet2.dwf.ts`，元数据块含 `args: who:string（必填）`；`list_saved_workflows` 列出该行；`create_workflow({ saved: { name, args: { who: "实机" } } })` 继承 run 名称 `smoke-greet2`、确认后 `completed`，`return.who = "实机"`。冒烟产生的两个全局工作流已删除。
+  9. **试车台与保存库实机验证（第四轮）**：`eval_workflow_snippet` 返回 2 行 log 与 `run.id = dwfeval-…`（前缀正确）、不落盘；带 `confirm_world_run=true` 的片段执行 `world.run` 返回 `bench-ok`。`save_workflow`（global）写入 `~/.dsh/workflows/<name>.dwf.ts` 且元数据块含 `args: who:string（必填）`；`list_saved_workflows` 列出该行；`create_workflow({ saved: { name, args: { who: "实机" } } })` 继承 run 名称、确认后 `completed`，`return.who = "实机"`。冒烟产生的全局工作流已删除。
+     - **实机发现的缺陷**：`type: 'json'` 的工具参数在模型接口上以 **JSON 字符串**下发（会话日志可见 `{"saved":"{\"name\":…}"}`），旧实现按对象取值，导致 `saved` 报错、`save_workflow.args` 被静默丢弃。已修为同时接受对象与 JSON 字符串（提交 `d755045`，单测 `json parameters may arrive already JSON-encoded`）。
   10. **amend 实机验证（第二轮）**：run A `completed` 后以改动一条 ask 的脚本 amend → 新 run B `completed`，`state.resumedFrom = A`，return 为 `first:"first"`、`second:"second-revised"`；A 转 `superseded`。journal 显示 B 导入 2 条带 `from: A` 的记录，只有被改写的 `评审员#1` 现场重跑（`评审员#0` 直接命中）。边界时序：amend 与前代自然完成几乎同时发生时，前代的 completed 通知已先发出，随后才被置 superseded（无法撤回，见 D15）。
 - 修复后再补两处：`return` 值写入 journal 的 settle 事件（跨进程快照可读回）；preset 不再默认 `primary`，且仪表盘声明进入快照与通知。
-- 已知限制：DSH 对已安装包热替换需要重新加载模块代次；本地开发改 `dist/` 后需在插件管理里关/开该行（或 remove + install）才能生效。
+- 已知限制：DSH 对已安装包热替换需要重新加载模块代次；本 profile 设了 `patchReload: live`，重建 `dist/` 后可能自动热重载（实机观察到过一次），否则需在插件管理里关/开该行（或 remove + install）。热重载会清空会话内的作者合约门控标记，需要重新 `load_workflow_authoring`。
 - 尚未验证：CLI/headless 宿主（无 `userQuestions`/`jobs` 时的退回路径）；`type: 'json'` 参数在模型侧以字符串形式传参的跨版本行为（客户端已同时接受对象与 JSON 字符串并有单测）；设置项写入后对**后续新会话**的实时生效（面板保存已落盘，但「保存即改变行为」只做了单测级验证）；escalation 第 4 次上限只做单测（实机只触发了 1 次提问）。
 
 ## 下一步
