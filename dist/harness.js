@@ -28,7 +28,23 @@ export async function ensureWorkspace(ctx, agent, signal) {
     return process.cwd();
 }
 export function authoringText() {
-    return readFileSync(join(ASSET_ROOT, 'AUTHORING.md'), 'utf8');
+    const text = readFileSync(join(ASSET_ROOT, 'AUTHORING.md'), 'utf8');
+    const assetVersion = /合约版本：([^\s（]+)/.exec(text)?.[1];
+    const engineVersion = readPackageVersion();
+    // FR-503: a mismatched contract may not pass the gate with the wrong spec.
+    if (assetVersion !== undefined && engineVersion !== undefined && assetVersion !== engineVersion) {
+        throw new Error(`资产/引擎版本不符：合约 ${assetVersion}，引擎 ${engineVersion}；请重新安装同一版本的插件。`);
+    }
+    return text;
+}
+function readPackageVersion() {
+    try {
+        const manifest = JSON.parse(readFileSync(join(ASSET_ROOT, '..', 'package.json'), 'utf8'));
+        return manifest.version;
+    }
+    catch {
+        return undefined;
+    }
 }
 /**
  * One ask = one subagent activation. Context continuity across asks on the same
