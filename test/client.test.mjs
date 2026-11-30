@@ -67,8 +67,8 @@ test('client module registers the row settings panel', () => {
 
   const { ctx, registrations, injected } = fakeContext()
   contribution.module.apply(ctx)
-  assert.deepEqual(injected, ['plugins.row.config'])
-  assert.equal(registrations.length, 1)
+  assert.deepEqual(injected, ['plugins.row.config', 'conversation.composer.dock'])
+  assert.equal(registrations.length, 2)
   const { spec, component } = registrations[0]
   assert.equal(spec.name, 'plugins.row.config')
   assert.equal(spec.key, 'dsh-plugin-dynamic-workflow#dynamic-workflow')
@@ -165,6 +165,16 @@ test('the run panel renders a status pill for this session job', () => {
 
   // A session with no run keeps a muted marker, so the panel stays discoverable.
   const otherSession = Panel({ sessionId: 'session-2', jobsSource: source, watchRows: () => () => undefined, observe: () => () => undefined })
-  assert.equal(otherSession.type, 'button')
+  assert.equal(otherSession.type, 'span')
   assert.match(JSON.stringify(otherSession), /待运行/)
+})
+
+test('the dock marker renders even without the jobs service', () => {
+  const contribution = loadClient()
+  const { ctx, registrations } = fakeContext()
+  contribution.module.apply(ctx)
+  const Panel = registrations.find((entry) => entry.spec.name === 'conversation.composer.dock').component
+  const marker = Panel({ sessionId: 'session-1', watchRows: () => () => undefined, observe: () => () => undefined })
+  assert.equal(marker.type, 'span')
+  assert.match(JSON.stringify(marker), /待运行/)
 })

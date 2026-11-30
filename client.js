@@ -205,6 +205,10 @@ window.__ModuleLoader__.load({
     // client jobs service (no plugin-private wire is invented).
     // -----------------------------------------------------------------------
     const PANEL_ID = 'dynamic-workflow-run'
+    /** Resolved client jobs service; undefined when the profile has none. */
+    let jobsService
+    /** One-shot render probe, so the console proves the entry mounted. */
+    let panelRendered = false
     const STATUS_LABEL = {
       running: '运行中',
       completed: '已完成',
@@ -316,13 +320,20 @@ window.__ModuleLoader__.load({
       return snapshot
     }
 
-    function RunPanel(props) {
+    function PanelBody(props) {
       const source = props.jobsSource
       const snapshot = useJobsSnapshot(source)
       const rowsBySession = (snapshot && snapshot.rows) || {}
       const observedById = (snapshot && snapshot.observed) || {}
       const sessionId = props.sessionId || (props.session && (props.session.id || props.session.sessionId))
       const [open, setOpen] = React.useState(false)
+      if (!panelRendered) {
+        panelRendered = true
+        console.info('[dynamic-workflow] panel rendered', {
+          hasSession: Boolean(sessionId),
+          sessions: Object.keys(rowsBySession).length,
+        })
+      }
       const rows = (rowsBySession[sessionId] || []).filter(
         (row) => row.kind === 'workflow' && String(row.label || '').indexOf('动态工作流') !== -1,
       )
@@ -341,17 +352,10 @@ window.__ModuleLoader__.load({
       if (!active) {
         // Idle marker: its presence alone proves the client half loaded, and it
         // keeps the panel discoverable before the first run.
-        return h('button', {
-          type: 'button',
-          style: Object.assign({}, panelStyles.pill, { opacity: 0.72 }),
-          'aria-label': '动态工作流（本会话暂无运行）',
+        return h('span', {
+          style: { fontSize: '12px', color: COLORS.muted, whiteSpace: 'nowrap' },
           title: '动态工作流：本会话暂无运行',
-          onClick: () => setOpen((value) => !value),
-        },
-          h('span', { style: Object.assign({}, panelStyles.dot, { background: COLORS.muted }) }),
-          h('span', null, '动态工作流'),
-          h('span', { style: { color: COLORS.muted } }, ' · 待运行'),
-        )
+        }, '动态工作流 · 待运行')
       }
 
       const observed = (observedById[active.id] && observedById[active.id].text) || ''
@@ -442,6 +446,19 @@ window.__ModuleLoader__.load({
       return h('div', { style: { position: 'relative' } }, pill, h('div', { style: { position: 'absolute', top: '28px', right: 0, zIndex: 50 } }, sheet))
     }
 
+    /**
+     * Slot entry with a containment boundary: a crash inside the panel must not
+     * take the composer dock (or the whole header band) down with it.
+     */
+    function RunPanel(props) {
+      try {
+        return PanelBody(props)
+      } catch (error) {
+        console.error('[dynamic-workflow] panel crashed', error)
+        return h('span', { style: { fontSize: '12px', color: COLORS.danger } }, '动态工作流 · 渲染错误')
+      }
+    }
+
     return {
       inject: ['slots'],
       // Test seam: the parsing contract is unit-tested without a browser.
@@ -454,39 +471,45 @@ window.__ModuleLoader__.load({
 
         // The run panel rides the client jobs service; a profile without it
         // keeps the settings panel and loses only the strip.
-        let jobs
         try {
-          jobs = typeof ctx.get === 'function' ? ctx.get('jobs') : undefined
+          jobsService = typeof ctx.get === 'function' ? ctx.get('jobs') : undefined
         } catch {
-          jobs = undefined
+          jobsService = undefined
         }
-        if (!jobs) {
+        if (!jobsService) {
           try {
-            jobs = ctx.jobs
+            jobsService = ctx.jobs
           } catch {
-            jobs = undefined
+            jobsService = undefined
           }
         }
         // A visible diagnostic: `info` survives the default DevTools levels, so
         // the console answers "did the client half load?" without a run.
         console.info('[dynamic-workflow] client loaded', {
-          hasJobs: Boolean(jobs),
-          canWatch: Boolean(jobs && typeof jobs.watchRows === 'function'),
-          hasState: Boolean(jobs && jobs.state),
+          hasJobs: Boolean(jobsService),
+          canWatch: Boolean(jobsService && typeof jobsService.watchRows === 'function'),
+          hasState: Boolean(jobsService && jobsService.state),
         })
-        if (!jobs || typeof jobs.watchRows !== 'function') return
-        // The dock sits under the composer, so the marker is visible without a
-        // run and does not compete with the native job list in the header.
-        ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
-          name: 'conversation.composer.dock',
-          id: PANEL_ID,
-          order: 15,
-          inject: () => ({
-            jobsSource: jobs.state,
-            watchRows: (sessionId) => jobs.watchRows(sessionId),
-            observe: (sessionId, id) => jobs.observe(sessionId, id),
-          }),
-        }, RunPanel))
+
+        // The dock entry registers even when the jobs service is absent, so the
+        // marker doubles as a probe for slot registration itself.
+        try {
+          ctx.slots.inject('conversation.composer.dock', () => {
+            console.info('[dynamic-workflow] dock entry registering', { hasJobs: Boolean(jobsService) })
+            return ctx.slots.register({
+              name: 'conversation.composer.dock',
+              id: PANEL_ID,
+              order: 1,
+              inject: () => ({
+                jobsSource: jobsService ? jobsService.state : undefined,
+                watchRows: (sessionId) => (jobsService ? jobsService.watchRows(sessionId) : () => undefined),
+                observe: (sessionId, id) => (jobsService ? jobsService.observe(sessionId, id) : () => undefined),
+              }),
+            }, RunPanel)
+          })
+        } catch (error) {
+          console.error('[dynamic-workflow] dock registration failed', error)
+        }
       },
     }
   },
