@@ -99,6 +99,7 @@ export class WorkflowService {
             maxConcurrency: normalizeConcurrency(input.maxConcurrency),
             args: input.args ?? {},
             scriptText: source,
+            compiledJs: compiled.js,
             schemas: compiled.schemas,
             manifest: compiled.manifest,
         };
@@ -167,7 +168,7 @@ export class WorkflowService {
                 runId: record.state.runId,
                 workspace: record.workspace,
                 scriptPath: record.state.scriptPath,
-                source: record.state.scriptText,
+                source: record.state.compiledJs,
                 schemas: record.state.schemas,
                 manifest: record.state.manifest,
                 journal: record.journal,
@@ -401,6 +402,7 @@ export class WorkflowService {
         }
         const addedPhases = compiled.manifest.phases.map((p) => p.name).filter((name) => !record.state.manifest.phases.some((p) => p.name === name));
         record.state.scriptText = spliced;
+        record.state.compiledJs = compiled.js;
         record.state.schemas = compiled.schemas;
         record.state.manifest = mergeManifest(record.state.manifest, compiled.manifest);
         record.pendingHoles = record.pendingHoles.filter((h) => h.holeId !== input.holeId);

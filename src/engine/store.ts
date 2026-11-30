@@ -31,7 +31,10 @@ export interface RunStateFile {
   maxConcurrency: number
   subagentModel?: string
   args: Record<string, unknown>
+  /** Effective TypeScript script (the draft's content). */
   scriptText: string
+  /** Emitted JavaScript actually run by the sandbox. */
+  compiledJs: string
   schemas: Record<string, unknown>
   manifest: ScriptManifest
 }
