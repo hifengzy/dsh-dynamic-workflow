@@ -140,9 +140,9 @@
 | --- | --- | --- |
 | AC-501 编译诊断样例 | ✔ | `test/engine.test.mjs`（行号与消息）+ 实机冒烟 |
 | AC-502 确认窗内容清单 | ◐ | 节点/命令/全文/名称/并发 ✔；箭头为结构序推断 |
-| AC-503 缓存命中与失效 | ◐ | 操作一（改一条 ask，另一条命中）与操作三（首次 live `world.run` 后转现场）有测试；操作二（插值常量导致级联失效）由同一机制覆盖但未单独立例 |
+| AC-503 缓存命中与失效 | ✔ | 单测覆盖操作一（改一条 ask，另一条命中）与操作三（首次 live `world.run` 后转现场）；实机 amend 复现「只重跑被改写的 ask」（journal 中 2 条 `from` 导入、1 条现场）。操作二由同一 hash 机制覆盖 |
 | AC-504 补洞全流程 | ◐ | 1/2/3/7 项 ✔（单测）；4/5/6 项 ✗ |
-| AC-505 amend 增量样例 | ◐ | errored→amend 的整链未单独立例；completed→amend 的「旧 run superseded + 新 run + 未变 ask 命中」已覆盖 |
+| AC-505 amend 增量样例 | ✔ | 单测 + 实机：旧 run `superseded` 不发通知、新 run 带 `resumedFrom`、未变 ask 命中缓存；`script_unchanged` 与运行中 amend 有单测。errored→amend 未单独立例 |
 | AC-506 状态机各态 | ◐ | completed/errored/stopped(user,model,interrupted) ✔；provider 分类 ✗ |
 | AC-507 报告协议字段完整性 | ◐ | 1/2/4/5 项由通知载荷与去重支撑；呈现顺序靠主 agent |
 | AC-508 escalation 走查 | ✗ | |

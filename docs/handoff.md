@@ -4,7 +4,7 @@
 
 - 2026-11-30：完成项目初始化（HDD 工作流、主文档复用合稿 PRD、计划与画布），并**完成第一版 DSH 插件 MVP**。
 - 交付形态：`dsh-plugin-dynamic-workflow`（Host bundle + Client 设置面板），TypeScript 源码在 `src/`，构建产物 `dist/` 入库，已通过 `plugin_manager` 安装进 desktop profile（entry `include:dynamic-workflow`，`fiberPhase: active`）。
-- 第一版能力：`/workflow` 斜杠命令 → 作者合约加载 → `create_workflow` 编译（strict + facade 单源 + 15 类静态诊断）→ 确认（问题卡片或对话确认）→ 后台 job 运行（真实子代理、`world.run`、`files`/`git`、`report`、`artifact.file/markdown`、`phase`、`log`、`channel`/`future`）→ 落定通知；运行中 `fill_workflow_hole` 生长（同 run、journal 重放）；`get/list/resume/stop` 查询与控制；插件详情页设置面板（8 个设置项）。
+- 第一版能力：`/workflow` 斜杠命令 → 作者合约加载 → `create_workflow` 编译（strict + facade 单源 + 15 类静态诊断）→ 确认（问题卡片或对话确认）→ 后台 job 运行（真实子代理、`world.run`、`files`/`git`、`report`、`artifact.file/markdown`、`phase`、`log`、`channel`/`future`）→ 落定通知；运行中 `fill_workflow_hole` 生长（同 run、journal 重放）；`amend_workflow` 修订（前代 superseded、导入缓存、新 run id + `resumedFrom`、`script_unchanged`、原地调参）；`get/list/resume/stop` 查询与控制；插件详情页设置面板（6 个实时设置项）。
 - 决策落定：`docs/decisions-mvp.md`（D1–D14）记录技术栈、确认窗、沙箱、journal、存储、子代理、通知、设置项与 MVP 边界；决策日志追加 D-003。
 - 覆盖表：`docs/mvp-coverage.md` 逐条对照 PRD 的 FR/UI/NFR/AC，明确 ✔ / ◐ / ✗。
 - 验证：`npm test` 14 项全通过（编译诊断行号、禁用 API、journal 重放零模型调用、hole 挂起与拼接、artifact 发布、宿主胶合层的完整闭环、命令注入、开关关闭）。实机冒烟结果见下节。
@@ -20,6 +20,7 @@
   5. **第五轮**：复核通过——`artifact：board1(board), report(markdown, primary)`，preset 不再默认 primary。
   6. **用户会话验收（人工）**：`/workflow` 出现在斜杠菜单、问题卡片式确认窗正常弹出；用户提交的「项目进度与下一步调研」真实运行 `completed`（6 phase、8 次子代理 ask、`progress-report` markdown v1 primary 7,640 字节、四字段报告 return，无 error）。
   7. **设置面板验收（人工）**：插件详情页插件行出现配置箭头，点开后 6 个设置项齐全、可保存；保存结果落进 profile 的 `cordis.patch.yml`（`- id: dynamic-workflow` 行下出现 `config:`）。
+  8. **amend 实机验证（第二轮）**：run A `completed` 后以改动一条 ask 的脚本 amend → 新 run B `completed`，`state.resumedFrom = A`，return 为 `first:"first"`、`second:"second-revised"`；A 转 `superseded`。journal 显示 B 导入 2 条带 `from: A` 的记录，只有被改写的 `评审员#1` 现场重跑（`评审员#0` 直接命中）。边界时序：amend 与前代自然完成几乎同时发生时，前代的 completed 通知已先发出，随后才被置 superseded（无法撤回，见 D15）。
 - 修复后再补两处：`return` 值写入 journal 的 settle 事件（跨进程快照可读回）；preset 不再默认 `primary`，且仪表盘声明进入快照与通知。
 - 已知限制：DSH 对已安装包热替换需要重新加载模块代次；本地开发改 `dist/` 后需在插件管理里关/开该行（或 remove + install）才能生效。
 - 尚未验证：CLI/headless 宿主（无 `userQuestions`/`jobs` 时的退回路径）；设置项写入后对**后续新会话**的实时生效（面板保存已落盘，但「保存即改变行为」只做了单测级验证）。
@@ -27,7 +28,7 @@
 ## 下一步
 
 1. M0 剩余项收口：escalation（子代理提问/应答）、provider 确定性错误分类为 `stopped/provider`、`superseded` 路径；面板与 `/workflow` 的用户侧验收已完成。<!-- task:m0-acceptance -->
-2. 第二版优先项：`AmendWorkflow`（同名子代理 + 按序字节一致 ask 的缓存导入、`script_unchanged`）、`EvalWorkflowSnippet`、`SaveWorkflow`/`ListSavedWorkflows`、escalation（子代理工具 + `ResolveWorkflowQuestion`）、运行面板 Client UI（phase 进度、子代理卡片、条目流、artifact 卡片）。<!-- task:m1-amend-cache -->
+2. 下一项：`EvalWorkflowSnippet`、`SaveWorkflow`/`ListSavedWorkflows`、escalation（子代理工具 + `ResolveWorkflowQuestion`）、运行面板 Client UI（phase 进度、子代理卡片、条目流、artifact 卡片）。<!-- task:m1-eval-snippet -->
 3. 加固项：脚本改为子进程执行 + 消息协议（当前 `node:vm` 不是安全边界）；把「词法 phase 归属」与「每 phase 至少一 ask」补进 analyzer；provider 确定性错误分类为 `stopped/provider` 并附 error 块。
 4. 文档：`docs/mvp-coverage.md` 随第二版更新；决策 D1–D14 中「已知限制」在实现后同步修订。
 

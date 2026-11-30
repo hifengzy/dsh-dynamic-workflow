@@ -507,8 +507,8 @@
       "stage": "m1",
       "title": "M1 AmendWorkflow 增量修订与缓存",
       "summary": "按名匹配、按序字节一致 ask 结算、缓存关闭时机、运行中 amend 与免窗规则。",
-      "detail": "实现 §3.3、§3.7.2 与 NFR-506：单次调用完成「打停前代→导入已完成工作→以修订脚本重启」；缓存保持开放直至首个 live 写动作；字节未变以 script_unchanged 拒绝；设置级 amend 原地调参；本会话自有 run 免窗，他人 run、用户停止的 run、跨 provider amend 强制确认。",
-      "status": "planned",
+      "detail": "已实现 amend_workflow：打停前代 → 导入可缓存 journal 记录（from 标记）→ 新 run id + resumedFrom → superseded 静默；script_unchanged、原地调参、诊断无副作用；修订 run 首次真实 world.run 后导入记录不再应答。单测 5 例 + 实机验证（journal 证据）。",
+      "status": "done",
       "basis": "documented",
       "human": {
         "type": "none"
