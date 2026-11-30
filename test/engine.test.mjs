@@ -238,3 +238,17 @@ return { x, y };
   assert.ok(codes.has('9009'))
   assert.ok(codes.has('9010'))
 })
+
+test('primary is detected on the content-artifact options argument', () => {
+  const result = compile(`
+phase("声明");
+artifact.board("board1", { key: "id", status: "status", columns: ["a"] });
+artifact.markdown("report", "# 报告", { title: "报告", primary: true });
+return { ok: true };
+`)
+  assert.equal(result.ok, true, JSON.stringify(result.diagnostics ?? []))
+  assert.deepEqual(
+    result.manifest.artifacts.map((a) => `${a.id}:${a.primary}`),
+    ['board1:false', 'report:true'],
+  )
+})

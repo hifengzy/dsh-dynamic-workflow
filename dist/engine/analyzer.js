@@ -184,7 +184,9 @@ export function analyze(source, file) {
                             report(node, '9006', `artifact id「${id}」已用作 ${existing.kind}，一个 id 只能配一种 artifact`);
                         }
                         else if (existing === undefined) {
-                            const opts = node.arguments[1];
+                            // CONTENT artifacts take options third (id, path|content, opts);
+                            // preset declarations carry them inside the second argument.
+                            const opts = CONTENT_KINDS.has(kind) ? node.arguments[2] : node.arguments[1];
                             const primary = hasPrimaryOption(opts);
                             if (primary) {
                                 primaryIds.add(id);

@@ -148,6 +148,7 @@ test('authoring gate, compile diagnostics, confirmation and background run', asy
   assert.match(prepared.text, /待确认/)
   assert.match(prepared.text, /phase 图/)
   assert.match(prepared.text, /将执行的命令集：node/)
+  assert.match(prepared.text, /report\(markdown, primary\)/)
   const payload = JSON.parse(prepared.data)
   assert.equal(payload.status, 'awaiting_confirmation')
   assert.deepEqual(payload.manifest.phases.map((p) => p.name), ['盘点', '验证'])
