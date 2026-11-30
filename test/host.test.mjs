@@ -413,6 +413,8 @@ return { first, second };
   const successor = await waitFor(tools, newRunId, exec)
   assert.equal(successor.status, 'completed', successor.error)
   assert.equal(successor.resumedFrom, oldRunId)
+  const successorText = (await tools.get('get_workflow_run').execute({ run_id: newRunId }, exec)).text
+  assert.match(successorText, new RegExp(`修订自：${oldRunId}`))
   // Only the changed ask paid for a model call: three activations total.
   assert.equal(activated.length, 3, 'the unchanged ask must replay from the imported cache')
   assert.equal(successor.result.first, before.result.first)

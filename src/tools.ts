@@ -456,6 +456,7 @@ export function renderSnapshot(snapshot: RunSnapshot): string {
     `run ${snapshot.runId} · ${snapshot.name} · ${snapshot.status}${snapshot.stopReason !== undefined ? `(${snapshot.stopReason})` : ''}`,
   )
   lines.push(`脚本：${snapshot.scriptPath}`)
+  if (snapshot.resumedFrom !== undefined) lines.push(`修订自：${snapshot.resumedFrom}`)
   if (snapshot.currentPhase !== undefined) lines.push(`当前 phase：${snapshot.currentPhase}`)
   lines.push(`phase：${phaseGraphText(snapshot)}`)
   lines.push(`命令集：${snapshot.commands.length > 0 ? snapshot.commands.join(', ') : '（无）'}`)
