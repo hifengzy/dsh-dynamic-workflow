@@ -12,25 +12,23 @@ export interface Config {
 }
 
 /**
- * Settings shown for this plugin. `.volatile()` fields are the ones DSH may
- * project into a settings form; the rest still work as ordinary layer config.
+ * Settings for this plugin. Every field is an ordinary layer config value, so a
+ * profile patch row or a settings form can set it and `apply` sees the result.
  */
 export const Config = z.object({
-  enabled: z.boolean().default(true).description('Register the /workflow command and the workflow tools.').volatile(),
-  commandName: z.string().default('workflow').description('Slash command name (lowercase letters, digits, _ or -).').volatile(),
+  enabled: z.boolean().default(true).description('Register the /workflow command and the workflow tools.'),
+  commandName: z.string().default('workflow').description('Slash command name (lowercase letters, digits, _ or -).'),
   confirmation: z
     .union([z.const('dialog'), z.const('chat'), z.const('auto')])
     .default('dialog')
-    .description('dialog: ask in a question card when the host offers one; chat: return a pending confirmation for the agent to ask; auto: start immediately (debugging only).')
-    .volatile(),
-  maxConcurrency: z.number().min(1).max(8).default(5).description('Maximum number of subagent sessions in flight at once.').volatile(),
-  subagentModel: z.string().default('').description('Default subagent model ("provider/model" or a bare id); empty inherits the session model.').volatile(),
-  notifyOnSettle: z.boolean().default(true).description('Announce a settled run through the job completion notice.').volatile(),
+    .description('dialog: ask in a question card when the host offers one; chat: return a pending confirmation for the agent to ask; auto: start immediately (debugging only).'),
+  maxConcurrency: z.number().min(1).max(8).default(5).description('Maximum number of subagent sessions in flight at once.'),
+  subagentModel: z.string().default('').description('Default subagent model ("provider/model" or a bare id); empty inherits the session model.'),
+  notifyOnSettle: z.boolean().default(true).description('Announce a settled run through the job completion notice.'),
   authoringGate: z
     .boolean()
     .default(true)
-    .description('Refuse the authoring tools until load_workflow_authoring ran in this session.')
-    .volatile(),
+    .description('Refuse the authoring tools until load_workflow_authoring ran in this session.'),
   draftRetentionDays: z.number().min(0).max(365).default(14).description('Drafts and run records older than this are pruned on start (0 keeps everything).'),
 })
 
