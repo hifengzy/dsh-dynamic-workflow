@@ -113,6 +113,11 @@ window.__ModuleLoader__.load({
     }
 
     function SettingsPanel(props) {
+      // The row's one-line summary position (inside a <p>) must not receive the
+      // full form: render a sentence there and the form only on the page.
+      if (props.view === 'summary') {
+        return h('span', null, '动态工作流设置：命令名、确认方式、并发、子代理模型、落定通知、作者合约门控。')
+      }
       const form = props.form
       const state = form && form.state
       const [draft, setDraft] = React.useState({})

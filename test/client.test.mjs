@@ -85,6 +85,8 @@ test('the panel renders fields from the form snapshot and mutates on save', () =
       return true
     },
   }
+  const summary = Panel({ view: 'summary' })
+  assert.equal(summary.type, 'span')
   const tree = Panel({ view: 'page', form })
   // The root element holds one row per field plus the footer.
   assert.equal(tree.type, 'div')
