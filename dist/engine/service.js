@@ -143,6 +143,8 @@ export class WorkflowService {
         };
         await record.files.writeState(record.state);
         this.runs.set(record.state.runId, record);
+        // The panel needs the approved phase list before the first marker fires.
+        this.host.progress?.(record.state.runId, 'log', `[manifest] ${record.state.manifest.phases.map((phase) => phase.name).join('|')}`);
         void this.launch(record);
         return {
             status: 'started',
@@ -254,10 +256,12 @@ export class WorkflowService {
                 break;
             case 'report':
                 record.reports.push(event.item);
-                this.host.progress?.(record.state.runId, 'report', safeStringify(event.item));
+                this.host.progress?.(record.state.runId, 'log', `[report]${event.artifactId !== undefined ? ` ${event.artifactId}` : ''} ${safeStringify(event.item)}`);
                 break;
             case 'agent':
                 record.agents.set(event.name, event.state === 'busy' ? 'busy' : event.state === 'done' ? 'done' : 'idle');
+                // Tagged lines let the panel rebuild subagent cards without a new wire.
+                this.host.progress?.(record.state.runId, 'log', `[agent] ${event.name} ${event.state}`);
                 break;
             case 'artifact': {
                 const index = record.artifacts.findIndex((a) => a.id === event.summary.id);
@@ -265,11 +269,13 @@ export class WorkflowService {
                     record.artifacts[index] = event.summary;
                 else
                     record.artifacts.push(event.summary);
+                this.host.progress?.(record.state.runId, 'log', `[artifact] ${event.summary.id} ${event.summary.kind} v${event.summary.version}${event.summary.primary ? ' primary' : ''} ${event.summary.bytes}B${event.summary.title !== undefined ? ` ${event.summary.title}` : ''}`);
                 void record.files.writeState(record.state);
                 break;
             }
             case 'preset':
                 record.presets.set(event.id, { kind: event.kind, spec: event.spec });
+                this.host.progress?.(record.state.runId, 'log', `[preset] ${event.id} ${event.kind}`);
                 break;
             case 'hole/wait':
                 if (!record.pendingHoles.some((h) => h.holeId === event.hole.holeId))

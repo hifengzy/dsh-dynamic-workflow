@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm'
 
 /**
  * Load the client half the way the Web module loader does, with a minimal React
- * stand-in, and check that it registers the settings panel it promises.
+ * stand-in, and check the two contributions it promises.
  */
 function loadClient() {
   const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
@@ -21,10 +21,12 @@ function loadClient() {
     if (name === 'react') {
       return {
         createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
-        useState: (initial) => [initial, () => undefined],
+        Fragment: 'Fragment',
+        useState: (initial) => [typeof initial === 'function' ? initial() : initial, () => undefined],
         useEffect: () => undefined,
       }
     }
+    if (name === 'react-dom') return { createPortal: (node) => node }
     throw new Error(`unexpected require: ${name}`)
   }
   runInNewContext(source, { window, console })
@@ -32,14 +34,18 @@ function loadClient() {
   return contribution
 }
 
-test('client module registers the row settings panel', () => {
-  const contribution = loadClient()
-  assert.equal(contribution.id, 'dsh-plugin-dynamic-workflow')
-  assert.deepEqual(Array.from(contribution.module.inject), ['slots'])
-
+function fakeContext({ withJobs = false } = {}) {
   const registrations = []
   const injected = []
+  const jobs = withJobs
+    ? {
+        state: { getSnapshot: () => ({ rows: {}, observed: {} }), subscribe: () => () => undefined },
+        watchRows: () => () => undefined,
+        observe: () => () => undefined,
+      }
+    : undefined
   const ctx = {
+    get: (name) => (name === 'jobs' ? jobs : undefined),
     slots: {
       inject(ownerName, install) {
         injected.push(ownerName)
@@ -51,6 +57,15 @@ test('client module registers the row settings panel', () => {
       },
     },
   }
+  return { ctx, registrations, injected }
+}
+
+test('client module registers the row settings panel', () => {
+  const contribution = loadClient()
+  assert.equal(contribution.id, 'dsh-plugin-dynamic-workflow')
+  assert.deepEqual(Array.from(contribution.module.inject), ['slots'])
+
+  const { ctx, registrations, injected } = fakeContext()
   contribution.module.apply(ctx)
   assert.deepEqual(injected, ['plugins.row.config'])
   assert.equal(registrations.length, 1)
@@ -62,15 +77,9 @@ test('client module registers the row settings panel', () => {
 
 test('the panel renders fields from the form snapshot and mutates on save', () => {
   const contribution = loadClient()
-  const registrations = []
-  contribution.module.apply({
-    slots: {
-      inject: (_name, install) => install(),
-      register: (spec, component) => registrations.push({ spec, component }),
-    },
-  })
+  const { ctx, registrations } = fakeContext()
+  contribution.module.apply(ctx)
   const Panel = registrations[0].component
-  const writes = []
   const form = {
     state: {
       status: 'ready',
@@ -80,16 +89,79 @@ test('the panel renders fields from the form snapshot and mutates on save', () =
       revision: 7,
       writable: true,
     },
-    mutate: async (ops, revision) => {
-      writes.push({ ops, revision })
-      return true
-    },
+    mutate: async () => true,
   }
   const summary = Panel({ view: 'summary' })
   assert.equal(summary.type, 'span')
   const tree = Panel({ view: 'page', form })
-  // The root element holds one row per field plus the footer.
   assert.equal(tree.type, 'div')
   const rows = tree.children.flatMap((child) => (Array.isArray(child) ? child : [child])).filter((child) => child !== null)
   assert.ok(rows.length >= 7, `expected 6 field rows and a footer, got ${rows.length}`)
+})
+
+test('the run panel registers on the header actions when the jobs service exists', () => {
+  const contribution = loadClient()
+  const { ctx, registrations, injected } = fakeContext({ withJobs: true })
+  contribution.module.apply(ctx)
+  assert.deepEqual(injected, ['plugins.row.config', 'conversation.session.header.actions'])
+  const header = registrations.find((entry) => entry.spec.name === 'conversation.session.header.actions')
+  assert.ok(header !== undefined)
+  assert.equal(header.spec.id, 'dynamic-workflow-run')
+  assert.equal(header.spec.order, 25)
+  const face = header.spec.inject()
+  assert.equal(typeof face.hooks.jobs, 'object')
+  assert.equal(typeof face.watchRows, 'function')
+  assert.equal(typeof face.observe, 'function')
+})
+
+test('the run reader parses the tagged job lines into panel sections', () => {
+  const contribution = loadClient()
+  const parse = contribution.module.__parseJobText
+  assert.equal(typeof parse, 'function')
+  const parsed = JSON.parse(JSON.stringify(parse(
+    [
+      '[manifest] 取证|汇总|发布',
+      '[agent] 调研员 busy',
+      '[agent] 调研员 idle',
+      '[agent] 评审 员 busy',
+      '[artifact] report markdown v1 primary 12B 报告',
+      '[preset] board1 board',
+      '[report] board1 {"id":"x"}',
+      '普通日志一行',
+      '[phase] 汇总',
+    ].join('\n'),
+  )))
+  assert.deepEqual(parsed.phases, ['取证', '汇总', '发布'])
+  assert.deepEqual(parsed.agents, [
+    { name: '调研员', state: 'idle' },
+    { name: '评审 员', state: 'busy' },
+  ])
+  assert.deepEqual(parsed.artifacts, ['report markdown v1 primary 12B 报告'])
+  assert.deepEqual(parsed.presets, ['board1 board'])
+  assert.deepEqual(parsed.reports, ['board1 {"id":"x"}'])
+  assert.deepEqual(parsed.logs, ['普通日志一行'])
+})
+
+test('the run panel renders a status pill for this session job', () => {
+  const contribution = loadClient()
+  const { ctx, registrations } = fakeContext({ withJobs: true })
+  contribution.module.apply(ctx)
+  const Panel = registrations.find((entry) => entry.spec.name === 'conversation.session.header.actions').component
+  const rows = {
+    'session-1': [
+      { id: 'workflow-1', kind: 'workflow', label: '动态工作流 · 冒烟', status: 'running', progress: '汇总' },
+    ],
+  }
+  const observed = {
+    'workflow-1': { text: '[manifest] 取证|汇总\n[agent] 调研员 busy\n普通日志' },
+  }
+  const useJobs = (selector) => selector({ rows, observed })
+  const pill = Panel({ sessionId: 'session-1', hooks: { jobs: useJobs }, watchRows: () => () => undefined, observe: () => () => undefined })
+  assert.equal(pill.type, 'button')
+  const text = JSON.stringify(pill)
+  assert.match(text, /动态工作流/)
+  assert.match(text, /汇总/)
+
+  const otherSession = Panel({ sessionId: 'session-2', hooks: { jobs: useJobs }, watchRows: () => () => undefined, observe: () => () => undefined })
+  assert.equal(otherSession, null)
 })

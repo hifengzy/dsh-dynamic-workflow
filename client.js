@@ -200,13 +200,259 @@ window.__ModuleLoader__.load({
       )
     }
 
+    // -----------------------------------------------------------------------
+    // Run panel: live workflow state for this session's run, read from the
+    // client jobs service (no plugin-private wire is invented).
+    // -----------------------------------------------------------------------
+    const PANEL_ID = 'dynamic-workflow-run'
+    const STATUS_LABEL = {
+      running: '运行中',
+      completed: '已完成',
+      errored: '出错',
+      stopped: '已停止',
+      superseded: '已取代',
+      killed: '已终止',
+      requested: '已受理',
+    }
+
+    function statusColor(status) {
+      if (status === 'completed') return '#2e9e5b'
+      if (status === 'errored') return COLORS.danger
+      if (status === 'running') return COLORS.accent
+      return COLORS.muted
+    }
+
+    /**
+     * Split the tagged job lines the Host writes into panel sections. The Host
+     * is the only writer, so the format is a private contract of this bundle.
+     */
+    function parseJobText(text) {
+      const phases = []
+      const agents = new Map()
+      const artifacts = []
+      const presets = []
+      const reports = []
+      const logs = []
+      for (const raw of String(text || '').split('\n')) {
+        const line = raw.trim()
+        if (line === '') continue
+        if (line.startsWith('[manifest] ')) {
+          for (const name of line.slice(11).split('|')) if (name.trim() !== '') phases.push(name.trim())
+          continue
+        }
+        if (line.startsWith('[phase] ')) {
+          const name = line.slice(8).trim()
+          if (name !== '' && phases.indexOf(name) === -1) phases.push(name)
+          continue
+        }
+        if (line.startsWith('[agent] ')) {
+          const rest = line.slice(8).trim()
+          const space = rest.lastIndexOf(' ')
+          if (space > 0) agents.set(rest.slice(0, space), rest.slice(space + 1))
+          else agents.set(rest, 'idle')
+          continue
+        }
+        if (line.startsWith('[artifact] ')) { artifacts.push(line.slice(11).trim()); continue }
+        if (line.startsWith('[preset] ')) { presets.push(line.slice(9).trim()); continue }
+        if (line.startsWith('[report]')) { reports.push(line.slice(8).trim()); continue }
+        logs.push(line)
+      }
+      return {
+        phases,
+        agents: [...agents.entries()].map(([name, state]) => ({ name, state })),
+        artifacts,
+        presets,
+        reports,
+        logs,
+      }
+    }
+
+    const panelStyles = {
+      pill: {
+        display: 'inline-flex', alignItems: 'center', gap: '6px', maxWidth: '260px',
+        padding: '3px 8px', borderRadius: '999px', border: `1px solid ${COLORS.line}`,
+        background: 'transparent', color: COLORS.text, cursor: 'pointer', fontSize: '12px',
+        overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis',
+      },
+      dot: { width: '7px', height: '7px', borderRadius: '50%', flex: '0 0 auto' },
+      backdrop: { position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.10)', zIndex: 9998 },
+      sheet: {
+        position: 'fixed', top: '56px', right: '16px', width: '340px', maxHeight: '70vh', overflow: 'auto',
+        zIndex: 9999, background: 'var(--dsw-alias-surface-0, #fff)', color: COLORS.text,
+        border: `1px solid ${COLORS.line}`, borderRadius: '10px', padding: '12px',
+        boxShadow: '0 8px 28px rgba(0,0,0,0.18)', fontSize: '12px', lineHeight: '1.5',
+      },
+      sheetHead: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '8px' },
+      section: { marginTop: '10px' },
+      sectionTitle: { color: COLORS.muted, fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '4px' },
+      row: { display: 'flex', alignItems: 'center', gap: '6px', padding: '2px 0' },
+      chip: {
+        display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '1px 7px', borderRadius: '999px',
+        border: `1px solid ${COLORS.line}`, fontSize: '11px', margin: '0 4px 4px 0',
+      },
+      mono: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: '11px', whiteSpace: 'pre-wrap', wordBreak: 'break-word' },
+      close: { border: 'none', background: 'transparent', color: COLORS.muted, cursor: 'pointer', fontSize: '14px', lineHeight: 1 },
+    }
+
+    function phaseIndex(phases, progress) {
+      if (!progress) return -1
+      return phases.indexOf(progress)
+    }
+
+    let createPortal
+    try {
+      const reactDom = require('react-dom')
+      createPortal = reactDom && reactDom.createPortal
+    } catch {
+      createPortal = undefined
+    }
+
+    function useNoJobs() {
+      return undefined
+    }
+
+    function RunPanel(props) {
+      // `hooks.jobs` is bound by the renderer as a selector hook (like useJobs
+      // in the native job list); calling it unconditionally keeps hook order.
+      const useJobs = (props.hooks && props.hooks.jobs) || useNoJobs
+      const rowsBySession = useJobs((state) => state.rows) || {}
+      const observedById = useJobs((state) => state.observed) || {}
+      const sessionId = props.sessionId || (props.session && (props.session.id || props.session.sessionId))
+      const [open, setOpen] = React.useState(false)
+      const rows = (rowsBySession[sessionId] || []).filter(
+        (row) => row.kind === 'workflow' && String(row.label || '').indexOf('动态工作流') !== -1,
+      )
+      const running = rows.filter((row) => row.status === 'running')
+      const active = running.length > 0 ? running[running.length - 1] : rows[rows.length - 1]
+
+      React.useEffect(() => {
+        if (!sessionId || typeof props.watchRows !== 'function') return undefined
+        return props.watchRows(sessionId)
+      }, [sessionId])
+      React.useEffect(() => {
+        if (!sessionId || !active || typeof props.observe !== 'function') return undefined
+        return props.observe(sessionId, active.id)
+      }, [sessionId, active && active.id])
+
+      if (!active) return null
+
+      const observed = (observedById[active.id] && observedById[active.id].text) || ''
+      const parsed = parseJobText(observed)
+      const current = active.progress || ''
+      const index = phaseIndex(parsed.phases, current)
+      const statusText = active.status === 'running' ? (current || '运行中') : (STATUS_LABEL[active.status] || active.status)
+
+      const pill = h('button', {
+        type: 'button',
+        style: panelStyles.pill,
+        'aria-label': '动态工作流运行面板',
+        'aria-expanded': open,
+        onClick: () => setOpen((value) => !value),
+        title: active.label,
+      },
+        h('span', { style: Object.assign({}, panelStyles.dot, { background: statusColor(active.status) }) }),
+        h('span', null, '动态工作流'),
+        h('span', { style: { color: COLORS.muted } }, ' · ' + statusText),
+      )
+
+      if (!open) return pill
+
+      const sections = []
+      if (parsed.phases.length > 0) {
+        sections.push(h('div', { key: 'phases', style: panelStyles.section },
+          h('div', { style: panelStyles.sectionTitle }, 'phase 进度'),
+          parsed.phases.map((name, position) => {
+            const done = index >= 0 ? position < index : active.status === 'completed'
+            const here = index === position
+            return h('div', { key: 'phase-' + position, style: panelStyles.row },
+              h('span', { style: { color: here ? COLORS.accent : done ? '#2e9e5b' : COLORS.muted } }, here ? '▶' : done ? '✓' : '○'),
+              h('span', null, name),
+            )
+          }),
+        ))
+      }
+      if (parsed.agents.length > 0) {
+        sections.push(h('div', { key: 'agents', style: panelStyles.section },
+          h('div', { style: panelStyles.sectionTitle }, '子代理'),
+          h('div', null, parsed.agents.map((agent) => h('span', { key: agent.name, style: panelStyles.chip },
+            h('span', { style: Object.assign({}, panelStyles.dot, { background: agent.state === 'busy' ? COLORS.accent : COLORS.muted }) }),
+            agent.name,
+            h('span', { style: { color: COLORS.muted } }, ' · ' + agent.state),
+          ))),
+        ))
+      }
+      if (parsed.artifacts.length > 0) {
+        sections.push(h('div', { key: 'artifacts', style: panelStyles.section },
+          h('div', { style: panelStyles.sectionTitle }, 'artifact'),
+          parsed.artifacts.map((line, position) => h('div', { key: 'artifact-' + position, style: Object.assign({}, panelStyles.row, panelStyles.mono) }, line)),
+        ))
+      }
+      if (parsed.presets.length > 0) {
+        sections.push(h('div', { key: 'presets', style: panelStyles.section },
+          h('div', { style: panelStyles.sectionTitle }, '仪表盘'),
+          parsed.presets.map((line, position) => h('div', { key: 'preset-' + position, style: Object.assign({}, panelStyles.row, panelStyles.mono) }, line)),
+        ))
+      }
+      if (parsed.reports.length > 0) {
+        sections.push(h('div', { key: 'reports', style: panelStyles.section },
+          h('div', { style: panelStyles.sectionTitle }, '条目（' + parsed.reports.length + '）'),
+          parsed.reports.slice(-5).map((line, position) => h('div', { key: 'report-' + position, style: Object.assign({}, panelStyles.row, panelStyles.mono) }, line)),
+        ))
+      }
+      if (parsed.logs.length > 0) {
+        sections.push(h('div', { key: 'logs', style: panelStyles.section },
+          h('div', { style: panelStyles.sectionTitle }, 'log'),
+          h('div', { style: panelStyles.mono }, parsed.logs.slice(-12).join('\n')),
+        ))
+      }
+
+      const sheet = h('div', { style: panelStyles.sheet, role: 'dialog', 'aria-label': '动态工作流运行面板' },
+        h('div', { style: panelStyles.sheetHead },
+          h('strong', { style: { fontSize: '13px' } }, String(active.label || '动态工作流')),
+          h('button', { type: 'button', style: panelStyles.close, onClick: () => setOpen(false), 'aria-label': '关闭' }, '✕'),
+        ),
+        h('div', { style: Object.assign({}, panelStyles.row, { color: statusColor(active.status) }) },
+          h('span', { style: Object.assign({}, panelStyles.dot, { background: statusColor(active.status) }) }),
+          STATUS_LABEL[active.status] || active.status,
+          active.detail ? h('span', { style: { color: COLORS.muted } }, ' · ' + active.detail) : null,
+        ),
+        ...sections,
+      )
+      const overlay = h('div', { style: panelStyles.backdrop, onClick: () => setOpen(false) })
+      const layer = h('div', null, overlay, sheet)
+      if (createPortal) return h(React.Fragment, null, pill, createPortal(layer, document.body))
+      return h('div', { style: { position: 'relative' } }, pill, h('div', { style: { position: 'absolute', top: '28px', right: 0, zIndex: 50 } }, sheet))
+    }
+
     return {
       inject: ['slots'],
+      // Test seam: the parsing contract is unit-tested without a browser.
+      __parseJobText: parseJobText,
       apply(ctx) {
         ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
           name: 'plugins.row.config',
           key: ROW_KEY,
         }, SettingsPanel))
+
+        // The run panel rides the client jobs service; a profile without it
+        // keeps the settings panel and loses only the strip.
+        let jobs
+        try {
+          jobs = typeof ctx.get === 'function' ? ctx.get('jobs') : undefined
+        } catch {
+          jobs = undefined
+        }
+        if (!jobs || typeof jobs.watchRows !== 'function') return
+        ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({
+          name: 'conversation.session.header.actions',
+          id: PANEL_ID,
+          order: 25,
+          inject: () => ({
+            hooks: { jobs: jobs.state },
+            watchRows: (sessionId) => jobs.watchRows(sessionId),
+            observe: (sessionId, id) => jobs.observe(sessionId, id),
+          }),
+        }, RunPanel))
       },
     }
   },

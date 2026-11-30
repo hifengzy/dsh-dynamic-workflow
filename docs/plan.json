@@ -561,8 +561,8 @@
       "stage": "m2",
       "title": "M2 运行中面板完整形态",
       "summary": "phase 进度、子代理卡片、log 流、report 条目随到随显且重放不重复。",
-      "detail": "实现 UI-502 与 AC-507 第 5 项：子代理卡片使用人性化名字，report 条目随到随显，resume 后不重复投递已显示条目。",
-      "status": "planned",
+      "detail": "会话头药丸 + 展开面板：phase 时间线、子代理卡片、artifact/仪表盘/条目清单、log 尾部；数据经 client jobs 服务与 Host 写入的带标签行（D19）。剩余：artifact 可直接打开、preset 实时投影、provider 等待徽标。",
+      "status": "in-progress",
       "basis": "documented",
       "human": {
         "type": "none"
