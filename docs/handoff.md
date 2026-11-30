@@ -11,14 +11,18 @@
 
 ## 实机验证
 
-- 安装：`plugin_manager install_bundle` 成功，无 warnings；`list_plugins` 显示 `include:dynamic-workflow` 为 `active`。
-- 首轮安装曾因 `Config` 里的 `.volatile()` 导致 `config.commandName.replace is not a function`（volatile 字段的值是 schema 标记而非配置值），已移除 volatile 并重新安装验证。
+- 安装：`plugin_manager install_bundle` 成功，无 warnings；`list_plugins` 显示 `include:dynamic-workflow` 为 `active`；插件详情页设置面板的 Client 半已随 bundle 注册。
+- 三轮实机冒烟（在运行中的 desktop profile 里，由会话直接调用工具）：
+  1. **第一轮失败**：`cannot get property "workingDirectory" without inject` —— Cordis 读取未注入服务时直接抛错，连 `!== undefined` 守卫也会抛。已修：`inject` 声明 `tools/commands/workingDirectory/subagents`，可选服务一律走 `ctx.get()`；测试的假 ctx 改为 Proxy 模拟同一守卫。
+  2. **第二轮通过**：合约加载 → `create_workflow` 返回待确认（含 confirmation_id）→ `confirm_workflow` 启动后台 job → `get_workflow_run` 为 `completed`（1 条 report、return 正确）→ `list_workflow_runs` 可见 → job 完成通知自动送达。
+  3. **第三轮通过（含真实子代理）**：2 个 phase、`ask<Verdict>` 真实调用模型并返回 `{"verdict":"ok"}`，`agents` 显示评审员、耗时 20–30 秒；再次读取状态稳定。
+- 修复后再补两处：`return` 值写入 journal 的 settle 事件（跨进程快照可读回）；preset 不再默认 `primary`，且仪表盘声明进入快照与通知。
 - 已知限制：DSH 对已安装包热替换需要重新加载模块代次；本地开发改 `dist/` 后需在插件管理里关/开该行（或 remove + install）才能生效。
-- 冒烟：见「下一步」第 1 条（会话内工具调用验证）。
+- 尚未验证：插件详情页设置面板的视觉呈现（需人工在 Plugins 页确认「配置」入口与 8 个字段）；CLI/headless 宿主（无 `userQuestions`/`jobs` 时的退回路径）。
 
 ## 下一步
 
-1. 在新会话（或当前会话的下一轮）里实机跑一次 `/workflow` 最小闭环，确认工具可见与 job 通知；把结果补进本文件。<!-- task:m0-acceptance -->
+1. 人工确认插件详情页设置面板的呈现（Plugins → 动态工作流 → 配置），并在一个**用户会话**里跑一次 `/workflow`（问题卡片式确认）：这两项是当前唯一未实机验证的界面行为。<!-- task:m0-acceptance -->
 2. 第二版优先项：`AmendWorkflow`（同名子代理 + 按序字节一致 ask 的缓存导入、`script_unchanged`）、`EvalWorkflowSnippet`、`SaveWorkflow`/`ListSavedWorkflows`、escalation（子代理工具 + `ResolveWorkflowQuestion`）、运行面板 Client UI（phase 进度、子代理卡片、条目流、artifact 卡片）。<!-- task:m1-amend-cache -->
 3. 加固项：脚本改为子进程执行 + 消息协议（当前 `node:vm` 不是安全边界）；把「词法 phase 归属」与「每 phase 至少一 ask」补进 analyzer；provider 确定性错误分类为 `stopped/provider` 并附 error 块。
 4. 文档：`docs/mvp-coverage.md` 随第二版更新；决策 D1–D14 中「已知限制」在实现后同步修订。
