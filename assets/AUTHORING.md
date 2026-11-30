@@ -95,8 +95,13 @@ interface WorkflowReport {
 | `stop_workflow_run` | 停止运行 |
 | `escalate_workflow_question` | **子代理专用**：卡住时向 run 的主人提一个阻塞问题；答复原文就是工具返回值，不设超时，每 ask 至多 3 次 |
 | `resolve_workflow_question` | **主 agent 用**：按 `question_id` 回答子代理的提问 |
+| `eval_workflow_snippet` | 同步试车台：只编译并运行一小段（`args`/`run`/`log`/`files`/`git`/`world.run`/`channel`/`future`，**没有** `agent`/`report`/`artifact`/`hole`/`phase`），不落盘、不产生运行；含 `world.run` 需先征得用户同意 |
+| `save_workflow` | 把脚本连元数据存成可复用工作流（**只在用户要求或同意时**调用；先编译，诊断则不写文件） |
+| `list_saved_workflows` | 发现已保存工作流（项目级优先于全局级） |
 
 **流程**：`/workflow` → 加载本合约 → 设计拓扑 → `create_workflow` → 编译诊断循环（编辑草稿 + `path` 重提）→ 确认窗 → 后台运行 → 运行中补洞／完成通知 → 需要改脚本时 `amend_workflow`。
+
+写作时先用 `eval_workflow_snippet` 试车固定逻辑（一个 glob 真返回什么、门控谓词的解析、命令 stderr 的形状），再写进脚本；它不产生运行、不留记录。用户在跑完之后说「这个以后还要用」时，再 `save_workflow`（项目级随仓库提交，全局级本机可用），之后可用 `create_workflow({ saved: { name, args } })` 按名重跑。
 
 修订的缓存规则（决定了 amend 便宜还是贵）：
 - 键 = **同名子代理 + 按序字节一致的 ask 文本**；改动一条 ask 会让它及其下游重跑，未改的继续命中。

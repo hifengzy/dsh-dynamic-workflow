@@ -79,8 +79,8 @@
 | FR-310–316 CreateWorkflow | ◐ | `saved` 源、`ListModels` 未实现 |
 | FR-317–330 AmendWorkflow | ◐ | 打停+导入+重启、新 id、superseded 无通知、`script_unchanged`、原地调参、诊断无副作用均已实现；跨会话/跨 provider 的强制确认窗与「在飞 ask 从中断处续起」未做 |
 | FR-331–337 FillWorkflowHole | ◐ | 体内诊断锚到 fill 文件；fill_unchanged 未做 |
-| FR-338–342 SaveWorkflow | ✗ | |
-| FR-343–346 EvalWorkflowSnippet | ✗ | |
+| FR-338–342 SaveWorkflow | ✔ | 元数据块 + 脚本正文；保存前编译；同名覆盖；`script_path` 丢弃旧元数据；args 声明与默认值闭环 |
+| FR-343–346 EvalWorkflowSnippet | ✔ | 子集 facade（无 agent/report/artifact/hole/phase）、同步返回、不落盘；`world.run` 需用户同意；256KB 返回上限与墙钟上限 |
 | FR-347–350 journal/重放/持久性 | ✔ | JSONL，先写后交付 |
 | FR-351–354 provider/stall/ContextLimit | ◐ | 依赖宿主重试；stall 提示未做 |
 | FR-355–361 状态机与停止原因 | ◐ | 四态四因 ✔；In-flight ask 续起未做 |
@@ -94,7 +94,7 @@
 | --- | --- | --- |
 | UI-401 显式触发 | ✔ | 斜杠命令，描述行「动态工作流 · Dynamic workflow」 |
 | UI-402 合约门 | ✔ | |
-| UI-403 保存库优先 | ✗ | 无保存库 |
+| UI-403 保存库优先 | ✔ | `list_saved_workflows` 供主 agent 在重写前先查；工作流以会话语言描述 |
 | UI-404–408 提交/诊断/修复/确认 | ✔ | |
 | UI-409–412 确认窗 | ✔ | phase 图（结构序箭头）、命令集、全文、批准后果 |
 | UI-413–419 运行面板 | ◐ | phase/log/条目走 job 输出流；挂起态在快照表达；无图形面板 |
@@ -128,7 +128,7 @@
 | FR-530 草稿目录 | ✔ | 自忽略目录 |
 | FR-531 journal | ✔ | |
 | FR-532 产物存储 | ◐ | content 字节与版本 ✔；preset 只记录 |
-| FR-533 脚本路径与保存工作流 | ◐ | 脚本路径 ✔；保存库 ✗ |
+| FR-533 脚本路径与保存工作流 | ✔ | 脚本路径随 run；保存工作流带元数据、按名运行与发现列表 |
 | NFR-501/502/503/504 安全 | ✔ | 确认门控、命令白名单、产物路径、机器所有草稿目录 |
 | NFR-505/506 重放与增量修订 | ◐ | 重放 ✔；amend ✗ |
 | NFR-507/508/509 provider | ◐ | 宿主级 |

@@ -104,6 +104,19 @@
 - **影响**：`GetWorkflowRun` 的 `pendingQuestions` 为通知丢失时的兜底；待答问题不进 `userQuestions` 卡片（那是给人做选择的），而是 follow-up 通知给主 agent，由它决定回答还是 amend。
 - **替代方案**：用问题卡片直接问用户——会把「脚本级决策」和「用户决策」混在一起，且子代理不是活根会话，卡片接口会拒绝；放弃。
 
+## D17 保存工作流：主机中立的分隔符与两处存放位置
+
+- **决策**：保存文件是「`/* dynamic-workflow` … `*/` 的 YAML 元数据块 + 脚本正文」；读取时同时接受参考实现的 `/* zcode-workflow` 标记。项目级写 `<workspace>/workflows/<name>.dwf.ts`（随仓库提交），全局级写 `<home>/.dsh/workflows/<name>.dwf.ts`（`DSH_WORKFLOW_HOME` 可覆盖，便于测试与多环境）。项目级同名遮蔽全局级。`create_workflow {saved}` 把保存的脚本体作为内联提交，落成一份草稿再运行。
+- **理由**：PRD 固定的是「定界 YAML 块 + 脚本原文」这一形态，`zcode-` 前缀是参考实现的产品名；本引擎以 DSH 插件交付，写中性标记、读两种标记既守形态又不把另一产品的名字写进用户仓库。保存内容随内联提交落成草稿，避免把运行绑到用户仓库里可能被amend改动的文件上，也让全局（工作区外）的保存可用。
+- **影响**：`saved` 运行结束后通知里的 `scriptPath` 是草稿副本而非保存文件；要改保存的脚本，改 `workflows/<name>.dwf.ts` 后重新按名运行（或直接 amend 该 run）。
+- **替代方案**：直接以保存文件为 run 的脚本文件——全局保存位于工作区外，路径约束与「脚本随 run」都要放宽，收益不大，放弃。
+
+## D18 试车台的命令确认
+
+- **决策**：`eval_workflow_snippet` 一旦检测到片段含 `world.run`，先看设置里的确认方式：`dialog` 时用宿主问题卡片问用户；不可用或 `chat` 时拒绝执行，要求主 agent 显式带 `confirm_world_run=true` 再调。片段一律不落盘、不建 journal 文件、不注册 job；墙钟上限默认 60s、可调至 600s；返回值超过 256KB 直接失败。
+- **理由**：FR-345 要求片段里的命令先经用户同意；试车台没有后台运行，无法用「批准后启动」的两阶段门控，用问题卡片或显式参数是最小可行且不丢确认语义的做法。
+- **影响**：`chat` 配置下主 agent 必须自己先问用户，再带参数重调；片段内的 `run.id` 是 `dwfeval-` 一次性占位。
+
 ## D14 启停语义：卸载式清理，数据保留
 
 - **决策**：插件被禁用/移除时，已注册的命令与工具随 Cordis 上下文销毁立即消失；进行中的 run 标记 `stopped/interrupted`（进程退出亦然）；`.dsh-workflows/` 数据保留，重新启用后可经 `ListWorkflowRuns` 看到并按 `ResumeWorkflowRun` 继续。

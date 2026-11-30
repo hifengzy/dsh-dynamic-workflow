@@ -34,7 +34,11 @@ under a running profile does not reload the JS already imported.
 6. A stuck subagent escalates with `escalate_workflow_question`; answer it with
    `resolve_workflow_question` (three per ask, no timeout, answer returned
    verbatim).
-7. Change a script with `amend_workflow`: it stops the predecessor, imports its
+7. Try logic first with `eval_workflow_snippet` (snippets persist nothing;
+   `world.run` needs consent), and keep a reusable script with `save_workflow` /
+   `list_saved_workflows` (`workflows/<name>.dwf.ts` in the project, or
+   `~/.dsh/workflows/` globally).
+8. Change a script with `amend_workflow`: it stops the predecessor, imports its
    settled asks and world reads (same-named subagent + byte-identical ask, in
    order), and starts a new run id. A revision's cache closes after its first
    live `world.run`; a live run can be retuned in place with only

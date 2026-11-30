@@ -484,8 +484,8 @@
       "stage": "m1",
       "title": "M1 EvalWorkflowSnippet 组件预演",
       "summary": "同步编译并运行片段，沙箱与世界读路径与真实 run 相同。",
-      "detail": "按 §3.6：journal 隔离；片段内不存在并类型检查失败的 agent()/report()/artifact.*/hole()/phase；含 world.run 的片段先确认；返回上限 256 KB。",
-      "status": "planned",
+      "detail": "已实现 eval_workflow_snippet：子集 facade、同步执行、不落盘、world.run 需确认（问题卡片或 confirm_world_run=true）、256KB 返回上限与墙钟上限。单测 3 例。",
+      "status": "done",
       "basis": "documented",
       "human": {
         "type": "none"
@@ -634,8 +634,8 @@
       "stage": "m2",
       "title": "M2 已保存工作流",
       "summary": "保存元数据块与脚本正文、按名运行、发现列表、项目/全局两级作用域。",
-      "detail": "实现 FR-533 与 §3.5：保存动作仅在用户同意后执行；按声明校验 args；saved 来源运行是唯一不要求先加载方法论资产的调用路径。",
-      "status": "planned",
+      "detail": "已实现 save_workflow / list_saved_workflows 与 create_workflow 的 saved 源：元数据块 + 脚本正文、项目/全局两处、参数声明与默认值校验、保存前编译。单测 2 例。",
+      "status": "done",
       "basis": "documented",
       "human": {
         "type": "none"

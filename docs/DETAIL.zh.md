@@ -8,6 +8,8 @@
 - **`create_workflow`**：按 facade 对脚本做 `strict` 类型检查（禁用 `process`／`fetch`／`Date.now()`／`Math.random()`），并抽取用户要批准的内容（phase 图、`world.run` 命令集、artifact id、hole）；编译干净后停在确认门，批准之前不运行任何东西。
 - **后台运行**：批准后以 DSH 后台 job 执行；phase、`log()`、`report()` 实时进入 job 输出，落定以 job 完成通知送达——主 agent 不需要轮询。
 - **`fill_workflow_hole`**：运行中生长脚本。补体在洞位拼接，同一 run 以生效脚本重启，已落定的 ask／读／命令按 journal 零成本重放。
+- **`eval_workflow_snippet`**：同步试车台，同一沙箱与世界读路径，但没有 `agent`/`report`/`artifact`/`hole`/`phase`，不落盘；`world.run` 需用户同意。
+- **`save_workflow` / `list_saved_workflows`**：把脚本连 YAML 元数据（描述、何时用、参数声明）存到项目的 `workflows/` 或全局 `~/.dsh/workflows/`，之后用 `create_workflow({ saved })` 按名校验参数后运行。
 - **escalation**：子代理卡住时调用 `escalate_workflow_question`，只挂起那一问且不设超时；主 agent 用 `resolve_workflow_question` 回答，答复原文成为子代理的工具返回值。每 ask 至多 3 次，第 4 次返回「按最佳判断继续」；`get_workflow_run.pendingQuestions` 是通知丢失时的兜底。
 - **`amend_workflow`**：一次调用修订任意 run——打停前代、把已落定的 ask 与世界读导入为新 run 的缓存（同名子代理 + 按序字节一致的 ask），以新 run id 重启并记录 `resumedFrom`；前代转 `superseded` 且不发通知。`path` 字节未变会被拒为 `script_unchanged`；只改 `max_concurrency` 时是原地调参。
 - **`get_workflow_run` / `list_workflow_runs`**：非阻塞快照，含等待中的洞与 log 尾部。

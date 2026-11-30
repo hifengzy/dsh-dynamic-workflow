@@ -14,14 +14,15 @@ import { dirname } from 'node:path'
 import type { JournalEvent, JournalKind } from './types.js'
 
 export class Journal {
-  readonly path: string
+  readonly path: string | undefined
   private readonly events: JournalEvent[] = []
   private readonly used = new Set<number>()
   private seq = 0
 
-  constructor(path: string) {
+  /** A journal without a path is memory-only: the snippet test bench uses it. */
+  constructor(path?: string) {
     this.path = path
-    if (existsSync(path)) {
+    if (path !== undefined && existsSync(path)) {
       const lines = readFileSync(path, 'utf8').split('\n')
       for (const line of lines) {
         if (line.trim() === '') continue
@@ -36,7 +37,7 @@ export class Journal {
         }
       }
     }
-    mkdirSync(dirname(path), { recursive: true })
+    if (path !== undefined) mkdirSync(dirname(path), { recursive: true })
   }
 
   get size(): number {
@@ -58,7 +59,7 @@ export class Journal {
     if (from !== undefined) event.from = from
     this.events.push(event)
     try {
-      appendFileSync(this.path, JSON.stringify(event) + '\n')
+      if (this.path !== undefined) appendFileSync(this.path, JSON.stringify(event) + '\n')
     } catch {
       // Losing the file write must not change the run's behavior; replay simply
       // stops at the last durable line.

@@ -5,8 +5,13 @@
  * (FR-305/FR-306), and a clean compile stops at the confirmation gate instead
  * of starting a run (UI-301/FR-309).
  */
+import { readFile } from 'node:fs/promises';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { setting } from './config.js';
+import { compileSnippet, runSnippet, EVAL_RETURN_CAP } from './engine/eval.js';
+import { compileScript } from './engine/compiler.js';
+import { findSaved, listSaved, normalizeMeta, savedWorkflowPath, serializeSaved, splitMetadata, stripMetadata, validName, validateArgs, writeSaved, } from './engine/saved.js';
+import { resolveInside } from './engine/world.js';
 import { askConfirmation, authoringText, ensureWorkspace, renderNotice, startWorkflowJob } from './harness.js';
 const TEXT_OUTPUT = {
     type: 'object',
@@ -92,6 +97,7 @@ export function registerWorkflowTools(ctx, config, service, escalations, authori
         parameters: {
             script: { type: 'string', description: 'Inline script. It is written to the draft directory before compiling and the response names that file.' },
             path: { type: 'string', description: 'Workspace-relative path of a script file, usually a draft named by an earlier diagnostic.' },
+            saved: { type: 'json', description: 'Run a saved workflow by name: { "name": string, "args"?: object }. Exactly one of script, path or saved.' },
             name: { type: 'string', description: 'Short run label in the user’s language; it names the draft file and the run everywhere.' },
             args: { type: 'object', description: 'Values exposed to the script as args (default {}).', additionalProperties: true },
             max_concurrency: { type: 'integer', description: 'Cap on subagents in flight at once. Only set it when the user asks to limit parallelism.' },
@@ -102,13 +108,52 @@ export function registerWorkflowTools(ctx, config, service, escalations, authori
             const agent = requireAgent(exec);
             gate(agent);
             const workspace = await ensureWorkspace(ctx, agent, exec.signal);
+            // Source selection: inline script, a file, or a saved workflow by name.
+            const savedSpec = args.saved;
+            const sources = [args.script !== undefined, args.path !== undefined, savedSpec !== undefined].filter(Boolean).length;
+            if (sources !== 1)
+                throw new Error('script、path、saved 必须恰好传一个');
+            let inlineScript = args.script;
+            let inlinePath = args.path;
+            let runArgs = args.args;
+            let runName = args.name;
+            if (savedSpec !== undefined) {
+                if (typeof savedSpec.name !== 'string' || savedSpec.name.trim() === '')
+                    throw new Error('saved.name 必须是非空字符串');
+                const saved = await findSaved(workspace, savedSpec.name.trim());
+                if (saved === undefined) {
+                    const available = (await listSaved(workspace)).map((entry) => entry.meta.name);
+                    throw new Error(`找不到已保存工作流「${savedSpec.name}」${available.length > 0 ? `；可用：${available.join(', ')}` : '；先用 list_saved_workflows 看看有没有'}`);
+                }
+                const providedArgs = savedSpec.args === undefined ? undefined : savedSpec.args;
+                if (providedArgs !== undefined && typeof providedArgs !== 'object')
+                    throw new Error('saved.args 必须是对象');
+                const validated = validateArgs(saved.meta, providedArgs);
+                if (!validated.ok)
+                    throw new Error(`参数校验失败：\n${validated.errors.join('\n')}`);
+                inlineScript = saved.script;
+                runArgs = validated.values;
+                runName = args.name ?? saved.meta.name;
+            }
+            else if (inlinePath !== undefined && runArgs !== undefined) {
+                // FR-312: a path-declared script validates its args against the block.
+                const text = await readFile(resolveInside(workspace, String(inlinePath)), 'utf8');
+                const split = splitMetadata(text);
+                if (split === undefined)
+                    throw new Error('该脚本没有 args 元数据块；不要传 args');
+                const meta = normalizeMeta(split.meta, String(runName ?? 'workflow'), 'project');
+                const validated = validateArgs(meta, runArgs);
+                if (!validated.ok)
+                    throw new Error(`参数校验失败：\n${validated.errors.join('\n')}`);
+                runArgs = validated.values;
+            }
             const prepared = await service.prepare({
                 owner: agent,
                 workspace,
-                ...(args.name !== undefined ? { name: args.name } : {}),
-                ...(args.script !== undefined ? { script: args.script } : {}),
-                ...(args.path !== undefined ? { path: args.path } : {}),
-                ...(args.args !== undefined ? { args: args.args } : {}),
+                ...(runName !== undefined ? { name: runName } : {}),
+                ...(inlineScript !== undefined ? { script: inlineScript } : {}),
+                ...(inlinePath !== undefined ? { path: inlinePath } : {}),
+                ...(runArgs !== undefined ? { args: runArgs } : {}),
                 maxConcurrency: args.max_concurrency ?? setting(config.maxConcurrency, 5),
                 ...(args.subagent_model !== undefined
                     ? { subagentModel: args.subagent_model }
@@ -253,6 +298,174 @@ export function registerWorkflowTools(ctx, config, service, escalations, authori
             return result;
         },
         presentCall: () => ({ card: 'generic', title: 'Confirm dynamic workflow', kind: 'other' }),
+    }));
+    // -------------------------------------------------------------------------
+    // EvalWorkflowSnippet (test bench)
+    // -------------------------------------------------------------------------
+    ctx.tools.register(defineTool({
+        name: 'eval_workflow_snippet',
+        description: 'Compile and run a small workflow snippet synchronously, with the same sandbox and world-read path as a real script. Available API: args, run, log, files, git, world.run, channel, future; agent(), report(), artifact.*, hole() and phase are absent (a type error). Nothing persists: no journal, no run record, no background task, run.id is a throwaway dwfeval- id. Returns the snippet logs and its return value. A snippet that runs world.run needs the user\'s consent first.',
+        parameters: {
+            code: { type: 'string', description: 'Inline snippet. Exactly one of code or path.' },
+            path: { type: 'string', description: 'Workspace-relative file holding the snippet.' },
+            timeout_ms: { type: 'integer', description: 'Wall-clock cap for the whole snippet: default 60000, maximum 600000.' },
+            confirm_world_run: { type: 'boolean', description: 'Set true only after the user agreed to run the snippet\'s world.run commands.' },
+        },
+        output: { schema: TEXT_OUTPUT, render: renderText },
+        async execute(args, exec) {
+            const agent = requireAgent(exec);
+            gate(agent);
+            if ((args.code === undefined) === (args.path === undefined))
+                throw new Error('code 与 path 必须恰好传一个');
+            const workspace = await ensureWorkspace(ctx, agent, exec.signal);
+            const code = args.code ?? (await readFile(resolveInside(workspace, String(args.path)), 'utf8'));
+            const file = args.path ?? '<snippet>';
+            const compiled = compileSnippet(code, file, workspace);
+            if (!compiled.ok) {
+                return {
+                    ok: false,
+                    text: formatDiagnostics(compiled.diagnostics, file, '编译失败，**未执行任何代码**。').replace(/修复方式：.*$/s, '修复方式：改片段后重新调用；试车台不落盘、不产生运行。'),
+                };
+            }
+            const commands = compiled.manifest.commands;
+            if (commands.length > 0 && args.confirm_world_run !== true) {
+                if (setting(config.confirmation, 'dialog') === 'dialog') {
+                    const decision = await askConfirmation(ctx, agent, exec.signal, {
+                        question: `片段包含 world.run 命令（${commands.join(', ')}），执行吗？`,
+                        detail: code.length > 4000 ? `${code.slice(0, 4000)}\n…（截断）` : code,
+                    });
+                    if (decision === 'reject')
+                        return { ok: false, text: '已取消：未执行任何命令，也未留任何记录。' };
+                    if (decision === 'unavailable') {
+                        return {
+                            ok: false,
+                            text: `片段包含 world.run（${commands.join(', ')}）。请先征得用户同意，然后带 confirm_world_run=true 重新调用；本次未执行任何命令。`,
+                        };
+                    }
+                }
+                else {
+                    return {
+                        ok: false,
+                        text: `片段包含 world.run（${commands.join(', ')}）。请先征得用户同意，然后带 confirm_world_run=true 重新调用；本次未执行任何命令。`,
+                    };
+                }
+            }
+            const result = await runSnippet({
+                code,
+                file,
+                workspace,
+                ...(args.timeout_ms !== undefined ? { timeoutMs: args.timeout_ms } : {}),
+                compiled,
+            });
+            if (result.status === 'diagnostics') {
+                return { ok: false, text: formatDiagnostics(result.diagnostics, file, '编译失败，**未执行任何代码**。') };
+            }
+            if (result.status === 'timeout')
+                return { ok: false, text: result.message };
+            if (result.status === 'too_large') {
+                return { ok: false, text: `返回值 ${result.bytes} 字节，超过试车台 ${EVAL_RETURN_CAP} 字节上限；返回摘要而不是倾倒。` };
+            }
+            if (result.status === 'error') {
+                const logs = result.logs.length > 0 ? `\nlog：\n${result.logs.map((line) => `- ${line}`).join('\n')}` : '';
+                return { ok: false, text: `片段执行失败：${result.message}${logs}` };
+            }
+            const logText = result.logs.length > 0 ? result.logs.map((line) => `- ${line}`).join('\n') : '（无）';
+            return {
+                ok: true,
+                text: [
+                    `片段执行完成（${result.bytes} 字节返回值，${result.logs.length} 行 log）。试车台不落盘、不产生运行。`,
+                    '',
+                    'log：',
+                    logText,
+                    '',
+                    'return：',
+                    JSON.stringify(result.returnValue, null, 1) ?? 'null',
+                ].join('\n'),
+            };
+        },
+        presentCall: (args) => ({ card: 'generic', title: 'Eval workflow snippet', kind: 'other', rawInput: args.path ?? 'inline snippet' }),
+    }));
+    // -------------------------------------------------------------------------
+    // SaveWorkflow / ListSavedWorkflows
+    // -------------------------------------------------------------------------
+    ctx.tools.register(defineTool({
+        name: 'save_workflow',
+        description: 'Save a script with metadata so it can be run by name later. Never call this unprompted: saving writes a file into the user\'s workspace, so ask first and stop for the answer. The script is compiled before anything is written; diagnostics mean no file is created. Saving an existing name replaces that workflow (confirm which it is in your reply).',
+        parameters: {
+            name: { type: 'string', required: true, description: 'File-safe id: letters, digits, dot, dash, underscore. Reusing a name updates that workflow.' },
+            description: { type: 'string', required: true, description: 'Written for a reader who never saw this conversation; shown wherever the workflow is listed.' },
+            when_to_use: { type: 'string', description: 'When someone should reach for this workflow.' },
+            scope: { type: 'string', required: true, enum: ['project', 'global'], description: 'project references this repository (committed under workflows/); global depends on nothing project-specific (under ~/.dsh/workflows/).' },
+            script: { type: 'string', description: 'The script body only, without a metadata block. Exactly one of script or script_path.' },
+            script_path: { type: 'string', description: 'Save a draft named by a create/amend result without retransmitting it. Its metadata block, if any, is dropped.' },
+            args: { type: 'json', description: 'Declarations for values that change between runs: [{ name, type: string|number|boolean|json, description?, required?, default? }].' },
+        },
+        output: { schema: TEXT_OUTPUT, render: renderText },
+        async execute(args, exec) {
+            const agent = requireAgent(exec);
+            gate(agent);
+            if (!validName(args.name))
+                throw new Error('name 只能包含字母、数字、点、横线与下划线');
+            if ((args.script === undefined) === (args.script_path === undefined))
+                throw new Error('script 与 script_path 必须恰好传一个');
+            const workspace = await ensureWorkspace(ctx, agent, exec.signal);
+            const body = args.script ?? (await readFile(resolveInside(workspace, String(args.script_path)), 'utf8'));
+            const script = stripMetadata(body);
+            const scope = args.scope;
+            const file = `${args.name}.dwf.ts`;
+            const compiled = compileScript(script, { file });
+            if (!compiled.ok) {
+                return { ok: false, text: formatDiagnostics(compiled.diagnostics, file, '编译失败，**未写入任何文件**。') };
+            }
+            const metaInput = normalizeMeta({
+                name: args.name,
+                description: args.description,
+                ...(args.when_to_use !== undefined ? { whenToUse: args.when_to_use } : {}),
+                scope,
+                ...(args.args !== undefined ? { args: args.args } : {}),
+            }, args.name, scope);
+            const meta = { ...metaInput, scope, args: metaInput.args };
+            const path = savedWorkflowPath(workspace, scope, args.name);
+            const existed = await readFile(path, 'utf8').then(() => true, () => false);
+            await writeSaved(path, serializeSaved(meta, script));
+            const where = scope === 'project' ? '项目级（随仓库提交）' : '全局级（本机所有项目可用）';
+            return {
+                ok: true,
+                text: [
+                    `${existed ? '已覆盖' : '已新建'}保存的工作流：${args.name}（${where}）`,
+                    `文件：${path}`,
+                    `参数声明：${meta.args.length > 0 ? meta.args.map((decl) => `${decl.name}:${decl.type}${decl.required === true ? '（必填）' : ''}`).join(', ') : '（无）'}`,
+                    `按名运行：create_workflow({ saved: { name: "${args.name}", args: { … } } })`,
+                ].join('\n'),
+            };
+        },
+        presentCall: (args) => ({ card: 'generic', title: 'Save workflow', kind: 'other', rawInput: args.name }),
+    }));
+    ctx.tools.register(defineTool({
+        name: 'list_saved_workflows',
+        description: 'List saved workflows (project first, then global; a project name shadows a global one), with their description, when-to-use and declared args. Check this before writing a new script for a repeating need.',
+        parameters: {
+            scope: { type: 'string', enum: ['project', 'global', 'all'], description: 'Filter by scope; default all.' },
+        },
+        output: { schema: TEXT_OUTPUT, render: renderText },
+        isConcurrencySafe: () => true,
+        async execute({ scope }, exec) {
+            const agent = requireAgent(exec);
+            const workspace = await ensureWorkspace(ctx, agent, exec.signal);
+            const all = await listSaved(workspace);
+            const wanted = scope ?? 'all';
+            const saved = wanted === 'all' ? all : all.filter((entry) => entry.scope === wanted);
+            if (saved.length === 0) {
+                return { ok: true, text: `没有已保存的工作流${wanted === 'all' ? '' : `（scope=${wanted}）`}。` };
+            }
+            const lines = saved.map((entry) => {
+                const meta = entry.meta;
+                const args = meta.args.length > 0 ? `｜参数：${meta.args.map((decl) => `${decl.name}:${decl.type}${decl.required === true ? '（必填）' : ''}`).join(', ')}` : '';
+                return `${meta.name}｜${entry.scope}｜${meta.description}${meta.whenToUse !== undefined ? `｜何时用：${meta.whenToUse}` : ''}${args}｜${entry.path}`;
+            });
+            return { ok: true, text: lines.join('\n'), data: JSON.stringify(saved.map((entry) => ({ name: entry.meta.name, scope: entry.scope, path: entry.path, args: entry.meta.args }))) };
+        },
+        presentCall: () => ({ card: 'generic', title: 'List saved workflows', kind: 'read' }),
     }));
     // -------------------------------------------------------------------------
     // reads

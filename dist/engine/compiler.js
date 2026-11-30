@@ -22,17 +22,23 @@ import { analyze } from './analyzer.js';
 const here = dirname(fileURLToPath(import.meta.url));
 /** dist/engine/ (built) and src/engine/ (source) both sit two levels below the package root. */
 const ASSET_ROOT = join(here, '..', '..', 'assets');
-let facadeCache;
-export function facadeText() {
-    if (facadeCache === undefined) {
-        facadeCache = readFileSync(join(ASSET_ROOT, 'facade.d.ts'), 'utf8');
-    }
-    return facadeCache;
+const facadeCache = new Map();
+/** The declaration baseline for a submission: the script facade or the snippet subset. */
+export function facadeText(kind = 'full') {
+    const cached = facadeCache.get(kind);
+    if (cached !== undefined)
+        return cached;
+    const text = readFileSync(join(ASSET_ROOT, kind === 'eval' ? 'facade-eval.d.ts' : 'facade.d.ts'), 'utf8');
+    facadeCache.set(kind, text);
+    return text;
 }
 export const FACADE_FILE = '/__dwf__/facade.d.ts';
+const EVAL_FACADE_FILE = '/__dwf__/facade-eval.d.ts';
 const SCRIPT_FILE = '/__dwf__/script.ts';
 export function compileScript(source, options) {
-    const facade = facadeText();
+    const kind = options.facade ?? 'full';
+    const facadeFile = kind === 'eval' ? EVAL_FACADE_FILE : FACADE_FILE;
+    const facade = facadeText(kind);
     const header = 'async function __dwf_main(): Promise<unknown> {\n';
     // facade (N lines, trailing newline) + one blank separator line + the header
     // put script line 1 on wrapped line N+3, so diagnostics subtract N+2.
@@ -55,23 +61,23 @@ export function compileScript(source, options) {
     const host = ts.createCompilerHost(compilerOptions, true);
     const getSourceFile = host.getSourceFile.bind(host);
     host.getSourceFile = (fileName, languageVersion, onError, shouldCreate) => {
-        if (fileName === FACADE_FILE)
+        if (fileName === facadeFile)
             return ts.createSourceFile(fileName, facade, languageVersion, true, ts.ScriptKind.TS);
         if (fileName === SCRIPT_FILE)
             return ts.createSourceFile(fileName, wrapped, languageVersion, true, ts.ScriptKind.TS);
         return getSourceFile(fileName, languageVersion, onError, shouldCreate);
     };
     const fileExists = host.fileExists.bind(host);
-    host.fileExists = (fileName) => fileName === FACADE_FILE || fileName === SCRIPT_FILE || fileExists(fileName);
+    host.fileExists = (fileName) => fileName === facadeFile || fileName === SCRIPT_FILE || fileExists(fileName);
     const readFile = host.readFile.bind(host);
     host.readFile = (fileName) => {
-        if (fileName === FACADE_FILE)
+        if (fileName === facadeFile)
             return facade;
         if (fileName === SCRIPT_FILE)
             return wrapped;
         return readFile(fileName);
     };
-    const program = ts.createProgram([FACADE_FILE, SCRIPT_FILE], compilerOptions, host);
+    const program = ts.createProgram([facadeFile, SCRIPT_FILE], compilerOptions, host);
     const checker = program.getTypeChecker();
     const scriptSource = program.getSourceFile(SCRIPT_FILE);
     if (scriptSource === undefined)

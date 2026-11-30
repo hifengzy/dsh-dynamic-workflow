@@ -710,3 +710,155 @@ test('a non-subagent caller cannot escalate', async () => {
     /子代理/,
   )
 })
+
+test('the snippet bench runs world reads in the same sandbox and persists nothing', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-eval-'))
+  const { ctx, tools } = fakeContext(workspace)
+  const { agent } = makeAgent()
+  const exec = { agent, signal: new AbortController().signal }
+  apply(ctx, CONFIG)
+  await loadContract(tools, exec)
+
+  const result = await tools.get('eval_workflow_snippet').execute(
+    {
+      code: 'log("开始试车");\nconst r = await world.run("node", ["-e", "console.log(\'bench\')"]);\nlog(`退出码 ${r.exitCode}`);\nreturn { out: r.stdout.trim(), runId: run.id };',
+      confirm_world_run: true,
+    },
+    exec,
+  )
+  assert.equal(result.ok, true, result.text)
+  assert.match(result.text, /- 开始试车/)
+  assert.match(result.text, /- 退出码 0/)
+  assert.match(result.text, /"out": "bench"/)
+  assert.match(result.text, /dwfeval-/)
+  const { existsSync } = await import('node:fs')
+  assert.equal(existsSync(join(workspace, '.dsh-workflows')), false, 'the bench must not create a run directory')
+})
+
+test('the snippet bench has no agent() and refuses to run unconfirmed commands', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-eval-gate-'))
+  const { ctx, tools } = fakeContext(workspace)
+  const { agent } = makeAgent()
+  const exec = { agent, signal: new AbortController().signal }
+  apply(ctx, CONFIG)
+  await loadContract(tools, exec)
+
+  const withAgent = await tools.get('eval_workflow_snippet').execute({ code: 'const scout = agent("x");\nreturn 1;' }, exec)
+  assert.equal(withAgent.ok, false)
+  assert.match(withAgent.text, /Cannot find name 'agent'/)
+  assert.match(withAgent.text, /未执行任何代码/)
+
+  const unconfirmed = await tools.get('eval_workflow_snippet').execute(
+    { code: 'const r = await world.run("node", ["-e", "console.log(1)"]);\nreturn r.stdout;' },
+    exec,
+  )
+  assert.equal(unconfirmed.ok, false)
+  assert.match(unconfirmed.text, /confirm_world_run=true/)
+  assert.match(unconfirmed.text, /未执行任何命令/)
+
+  const confirmed = await tools.get('eval_workflow_snippet').execute(
+    { code: 'const r = await world.run("node", ["-e", "console.log(1)"]);\nreturn r.stdout.trim();', confirm_world_run: true },
+    exec,
+  )
+  assert.equal(confirmed.ok, true, confirmed.text)
+  assert.match(confirmed.text, /"1"/)
+})
+
+test('the snippet bench caps its return value and its wall clock', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-eval-caps-'))
+  const { ctx, tools } = fakeContext(workspace)
+  const { agent } = makeAgent()
+  const exec = { agent, signal: new AbortController().signal }
+  apply(ctx, CONFIG)
+  await loadContract(tools, exec)
+
+  const huge = await tools.get('eval_workflow_snippet').execute({ code: 'return "x".repeat(300000);' }, exec)
+  assert.equal(huge.ok, false)
+  assert.match(huge.text, /262144|上限/)
+
+  const slow = await tools.get('eval_workflow_snippet').execute(
+    { code: 'await world.run("node", ["-e", "setTimeout(() => {}, 2000)"]);\nreturn "done";', confirm_world_run: true, timeout_ms: 300 },
+    exec,
+  )
+  assert.equal(slow.ok, false)
+  assert.match(slow.text, /上限|超时|300/)
+})
+
+test('save, list and run a saved workflow with declared args', async () => {
+  process.env.DSH_WORKFLOW_HOME = mkdtempSync(join(tmpdir(), 'dwf-home-'))
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-saved-'))
+  const { ctx, tools } = fakeContext(workspace)
+  const { agent } = makeAgent()
+  const exec = { agent, signal: new AbortController().signal }
+  apply(ctx, CONFIG)
+  await loadContract(tools, exec)
+
+  const saved = await tools.get('save_workflow').execute(
+    {
+      name: 'greet',
+      description: '按名字打招呼，演示参数声明与按名运行。',
+      when_to_use: '需要重复向某人打招呼时。',
+      scope: 'project',
+      args: [{ name: 'who', type: 'string', required: true, description: '要打招呼的人。' }],
+      script: 'log(`准备向 ${String(args.who)} 打招呼`);\nreturn { who: String(args.who) };',
+    },
+    exec,
+  )
+  assert.equal(saved.ok, true, saved.text)
+  assert.match(saved.text, /已新建/)
+  const { existsSync, readFileSync } = await import('node:fs')
+  const file = join(workspace, 'workflows', 'greet.dwf.ts')
+  assert.ok(existsSync(file), 'project workflow file must exist')
+  const text = readFileSync(file, 'utf8')
+  assert.match(text, /^\/\* dynamic-workflow/)
+  assert.match(text, /args:/)
+
+  const listed = await tools.get('list_saved_workflows').execute({}, exec)
+  assert.equal(listed.ok, true, listed.text)
+  assert.match(listed.text, /greet｜project｜按名字打招呼/)
+  assert.match(listed.text, /who:string（必填）/)
+
+  // A required arg missing is refused before anything is compiled or confirmed.
+  await assert.rejects(
+    () => tools.get('create_workflow').execute({ saved: { name: 'greet' }, name: '按名运行' }, exec),
+    /参数校验失败/,
+  )
+
+  const prepared = await tools.get('create_workflow').execute({ saved: { name: 'greet', args: { who: '小明' } } }, exec)
+  assert.equal(prepared.ok, true, prepared.text)
+  const payload = JSON.parse(prepared.data)
+  assert.equal(payload.runName, 'greet')
+  const approved = await tools.get('confirm_workflow').execute({ confirmation_id: payload.confirmationId, approve: true }, exec)
+  const runId = /run id：(\S+)/.exec(approved.text)?.[1]
+  const snapshot = await waitFor(tools, runId, exec)
+  assert.equal(snapshot.status, 'completed', snapshot.error)
+  assert.deepEqual(snapshot.result, { who: '小明' })
+
+  // Saving the same name replaces it and says so.
+  const again = await tools.get('save_workflow').execute(
+    { name: 'greet', description: '更新后的描述。', scope: 'project', args: [{ name: 'who', type: 'string', required: true }], script: 'return { who: String(args.who) };' },
+    exec,
+  )
+  assert.equal(again.ok, true, again.text)
+  assert.match(again.text, /已覆盖/)
+})
+
+test('save_workflow compiles first and writes nothing on diagnostics', async () => {
+  process.env.DSH_WORKFLOW_HOME = mkdtempSync(join(tmpdir(), 'dwf-home-bad-'))
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-saved-bad-'))
+  const { ctx, tools } = fakeContext(workspace)
+  const { agent } = makeAgent()
+  const exec = { agent, signal: new AbortController().signal }
+  apply(ctx, CONFIG)
+  await loadContract(tools, exec)
+
+  const bad = await tools.get('save_workflow').execute(
+    { name: 'broken', description: '坏脚本', scope: 'project', script: 'const cmd = "npm";\nawait world.run(cmd, ["test"]);\nreturn 1;' },
+    exec,
+  )
+  assert.equal(bad.ok, false)
+  assert.match(bad.text, /未写入任何文件/)
+  assert.match(bad.text, /命令名必须是编译期字符串字面量/)
+  const { existsSync } = await import('node:fs')
+  assert.equal(existsSync(join(workspace, 'workflows', 'broken.dwf.ts')), false)
+})
