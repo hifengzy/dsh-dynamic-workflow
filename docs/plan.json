@@ -561,8 +561,8 @@
       "stage": "m2",
       "title": "M2 运行中面板完整形态",
       "summary": "phase 进度、子代理卡片、log 流、report 条目随到随显且重放不重复。",
-      "detail": "会话头药丸 + 展开面板：phase 时间线、子代理卡片、artifact/仪表盘/条目清单、log 尾部；数据经 client jobs 服务与 Host 写入的带标签行（D19）。剩余：artifact 可直接打开、preset 实时投影、provider 等待徽标。",
-      "status": "in-progress",
+      "detail": "输入框下方药丸（空闲/运行/完成，可停止）+ 展开面板：phase 时间线、子代理卡片、artifact 清单（复制路径）、preset 仪表盘（metrics/table/board/chart 折线）、条目与 log。数据经 client jobs 服务与 Host 写入的带标签行（D19）；客户端服务必须 ctx.inject(['jobs']) 延迟注入。实机验收通过。",
+      "status": "done",
       "basis": "documented",
       "human": {
         "type": "none"
@@ -584,8 +584,8 @@
       "stage": "m2",
       "title": "M2 artifact 卡片与 preset 投影",
       "summary": "content 族发布即开，preset 族 chart/table/metrics/board 由 report 驱动实时生长并跨重放存活。",
-      "detail": "content 族 file/markdown 发布时拷贝字节；preset 族是 tagged 条目流的实时投影；发布拒绝（路径越界、超 cap）作为可捕获错误交回脚本修复。",
-      "status": "planned",
+      "detail": "artifact 清单与路径复制已完成；剩余：点击预览/打开（需要客户端可访问的文件预览通道或宿主导出 API）。",
+      "status": "in-progress",
       "basis": "documented",
       "human": {
         "type": "none"

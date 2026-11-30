@@ -119,9 +119,10 @@
 
 ## D19 运行面板：借用 client jobs 服务 + 带标签的 job 输出行
 
-- **决策**：不做插件私有的 Host→Client 数据通道。运行面板注册在 `conversation.session.header.actions`（与原生 job 列表同一位置），通过 Client 的 `jobs` 服务（`ctx.jobs.state` / `watchRows` / `observe`）读取本会话那条 `kind=workflow` 的系统 job，并解析 Host 写入该 job 输出的**带标签行**：`[manifest] 阶段1|阶段2`、`[agent] 名字 状态`、`[artifact] id kind vN primary 字节`、`[preset] id kind`、`[report] 标签 json`。面板折叠成一颗状态药丸（运行中显示当前 phase），展开后是 phase 时间线、子代理卡片、artifact/仪表盘/条目清单与 log 尾部。
+- **决策**：不做插件私有的 Host→Client 数据通道。运行面板注册在 `conversation.composer.dock`（输入框下方状态行），通过 Client 的 `jobs` 服务（`ctx.jobs.state` / `watchRows` / `observe` / `kill`）读取本会话那条 `kind=workflow` 的系统 job，并解析 Host 写入该 job 输出的**带标签行**：`[manifest] 阶段1|阶段2`、`[agent] 名字 状态`、`[artifact] id kind vN primary 字节 标题 路径`、`[preset] id kind {spec}`、`[report] 标签 {条目}`。面板折叠成一颗药丸（空闲显示「待运行」，运行中显示当前 phase，可停止），展开后是 phase 时间线、子代理卡片、artifact 清单（可复制路径）、仪表盘（metrics 数值块 / table 表格 / board 看板 / chart 折线）与 log 尾部。
+- **关键实现约束**：客户端 Cordis 里 `ctx.get('jobs')` **不会**返回未声明的服务（实测 `hasJobs=false`），必须用 `ctx.inject(['jobs'], cb)` 延迟注入；延迟注入让设置面板在没有 jobs 服务的宿主里仍然可用。dock slot 的 `sessionId` 是可用的（`props.sessionId`），但面板仍保留「跨会话兜底」：原生 job 列表维持的 roster 里只要有本插件的工作流 job 就显示。
 - **理由**：DSH 的 client 插件没有通用 Host RPC（Remote 需要生成的 typert 贡献），而 Web 路由带进程级凭证、普通 fetch 不可靠；jobs 是唯一的、被原生 UI 使用的实时通道。把结构化行写进 job 输出，既让原生 job 列表可读，又给面板提供数据，不需要新协议。
-- **影响**：面板是只读的（停止仍走 `stop_workflow_run`）；artifact 与 preset 目前是清单行而非可打开卡片/实时投影，这两项留给 M2 的 `m2-artifact-cards`；标签行格式是本 bundle 的私有契约（Host 写、Client 读）。
+- **影响**：面板以 jobs 流为准（进程重启后旧的 job 消失，药丸回到「待运行」）；artifact 目前是「行 + 复制路径」，没有内置预览/点击打开（`m2-artifact-cards` 剩余项）；标签行格式是本 bundle 的私有契约（Host 写、Client 读）。
 - **实机暴露的两个时序缺陷（已修）**：① `[manifest]` 与首个 `[agent] busy` 早于后台 job 注册，被丢弃 → 服务侧增加进度缓冲，`attachProgress()` 在 job 就绪后回放，`announceManifest()` 补发阶段清单；② 脚本未 `await` 的 `artifact.markdown` 在 `run/settle` 之后才发布 → 运行时在落定前等待所有未决的 content 发布，产物与其 `[artifact]` 行不再丢失。
 - **替代方案**：typert Remote（需要构建期代码生成）、自建 HTTP 路由（凭证问题）、在会话里写插件事件（会话格式限制）。均放弃。
 
