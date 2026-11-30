@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { apply } from '../dist/index.js'
+import { WorkflowService } from '../dist/engine/service.js'
 
 /**
  * Build a fake Cordis context that records registrations and mimics Cordis's
@@ -289,4 +290,31 @@ return plan;
   const after = JSON.parse((await tools.get('get_workflow_run').execute({ run_id: runId }, EXEC)).data)
   assert.equal(after.status, 'running')
   assert.equal(after.pendingHoles.length, 1)
+})
+
+test('a completed run is readable from disk by a later process', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-host-disk-'))
+  const { ctx, tools } = fakeContext(workspace)
+  apply(ctx, CONFIG)
+  await tools.get('load_workflow_authoring').execute({}, EXEC)
+  const prepared = await tools.get('create_workflow').execute(
+    { script: 'phase("完成");\nreport({ done: true });\nreturn { ok: true, n: 7 };', name: '落盘' },
+    EXEC,
+  )
+  const payload = JSON.parse(prepared.data)
+  const approved = await tools.get('confirm_workflow').execute({ confirmation_id: payload.confirmationId, approve: true }, EXEC)
+  const runId = /run id：(\S+)/.exec(approved.text)?.[1]
+  for (let i = 0; i < 100; i++) {
+    const snapshot = JSON.parse((await tools.get('get_workflow_run').execute({ run_id: runId }, EXEC)).data)
+    if (snapshot.status !== 'running') break
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  // A new service instance sees only what the journal and state file hold.
+  const revived = new WorkflowService({ ask: async () => ({ text: '' }), notify: () => undefined })
+  const runs = await revived.list(workspace)
+  const run = runs.find((entry) => entry.runId === runId)
+  assert.ok(run !== undefined)
+  assert.equal(run.status, 'completed')
+  assert.deepEqual(run.result, { ok: true, n: 7 })
+  assert.equal(run.reports.length, 1)
 })

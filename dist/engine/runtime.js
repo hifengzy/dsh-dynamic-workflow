@@ -425,7 +425,9 @@ export async function executeScript(input) {
     try {
         const main = vm.runInContext(`${input.source}\n;__dwf_main();`, context, { filename: input.scriptPath });
         const result = await withStallWatchdog(main, signal, channels);
-        journal.append('run/settle', undefined, { status: 'completed' });
+        // The return value is part of the record, so a snapshot read in a later
+        // process still shows what the run produced.
+        journal.append('run/settle', undefined, { status: 'completed', result: serializableResult(result) });
         return { result };
     }
     catch (error) {
@@ -539,6 +541,17 @@ function normalizePersona(value) {
         }
     }
     return persona;
+}
+/** JSON round-trip the return value so a later process can read it back. */
+function serializableResult(value) {
+    if (value === undefined)
+        return undefined;
+    try {
+        return JSON.parse(JSON.stringify(value));
+    }
+    catch {
+        return { __unserializable: typeof value };
+    }
 }
 export function holeId(name) {
     return 'hole#' + createHash('sha1').update(name).digest('hex').slice(0, 8);

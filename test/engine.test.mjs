@@ -6,6 +6,7 @@ import test from 'node:test'
 import { compileScript } from '../dist/engine/compiler.js'
 import { Journal } from '../dist/engine/journal.js'
 import { executeScript } from '../dist/engine/runtime.js'
+import { snapshotFromDisk } from '../dist/engine/store.js'
 
 const workspace = mkdtempSync(join(tmpdir(), 'dwf-test-'))
 mkdirSync(join(workspace, '.dsh-workflows'), { recursive: true })
