@@ -67,6 +67,9 @@ export function apply(ctx: Context, config: ConfigShape): void {
       )
       notifyOwner(owner as AgentLike, lines.join('\n'))
     },
+    notifyText: (owner, text) => {
+      notifyOwner(owner as AgentLike, text)
+    },
     notify: (owner, notice) => {
       // A background job already announces settlement; a direct follow-up would
       // duplicate it.

@@ -16,6 +16,8 @@ export class ScriptError extends Error {
         this.name = 'ScriptError';
     }
 }
+/** Deterministic model-side failure (FR-352); imported for the outcome check. */
+import { ProviderStopError } from './provider.js';
 /** The ask exceeded the model's context even after compaction (FR-354). */
 export class ContextLimit extends Error {
     constructor(message) {
@@ -43,6 +45,9 @@ export async function executeScript(input) {
     const logsBefore = journal.all(['log']).length;
     let reportCount = 0;
     let reportBytes = 0;
+    // A deterministic provider stop must escape the script's try/catch (FR-352):
+    // the host records it here and the outcome wins over whatever the script returns.
+    let providerStop;
     let logCount = 0;
     const keyCounters = new Map();
     const nextKey = (base) => {
@@ -111,7 +116,12 @@ export async function executeScript(input) {
             await acquire();
             try {
                 guard();
-                const request = { runId: input.runId, instructions: text, signal };
+                const request = {
+                    runId: input.runId,
+                    instructions: text,
+                    signal,
+                    onProvider: (state, detail) => host.emit({ type: 'provider', state, ...(detail !== undefined ? { detail } : {}) }),
+                };
                 if (state.name !== undefined)
                     request.agentName = state.name;
                 if (persona?.system !== undefined)
@@ -122,7 +132,17 @@ export async function executeScript(input) {
                     request.webSearchBudget = persona.budget.webSearch;
                 if (schema !== undefined)
                     request.schema = schema;
-                const response = await host.ask(request);
+                let response;
+                try {
+                    response = await host.ask(request);
+                }
+                catch (error) {
+                    const stop = error;
+                    if (stop.providerStop === true) {
+                        providerStop = { code: String(stop.code ?? 'PROVIDER'), message: String(stop.message ?? ''), fix: String(stop.fix ?? '') };
+                    }
+                    throw error;
+                }
                 const value = schema !== undefined ? response.structured : response.text;
                 journal.append('ask/result', key, { hash, text: response.text, structured: response.structured });
                 guard();
@@ -451,12 +471,18 @@ export async function executeScript(input) {
         await Promise.all([...pendingPublishes]);
         // The return value is part of the record, so a snapshot read in a later
         // process still shows what the run produced.
+        if (providerStop !== undefined)
+            return { providerStop };
         journal.append('run/settle', undefined, { status: 'completed', result: serializableResult(result) });
         return { result };
     }
     catch (error) {
         if (error instanceof HoleWait)
             return { holeWait: error.holeId };
+        if (providerStop !== undefined)
+            return { providerStop };
+        if (error instanceof ProviderStopError)
+            return { providerStop: { code: error.code, message: error.message, fix: error.fix } };
         if (signal.aborted)
             return { stopped: true };
         const message = error instanceof Error ? `${error.name === 'Error' ? '' : error.name + ': '}${error.message}` : String(error);

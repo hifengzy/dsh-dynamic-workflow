@@ -49,6 +49,9 @@ export function apply(ctx, config) {
             lines.push('用 resolve_workflow_question(question_id, text) 回答；答复原文会成为该子代理本次工具调用的返回值。不回答就一直等待（不设超时），或 stop_workflow_run 取消。');
             notifyOwner(owner, lines.join('\n'));
         },
+        notifyText: (owner, text) => {
+            notifyOwner(owner, text);
+        },
         notify: (owner, notice) => {
             // A background job already announces settlement; a direct follow-up would
             // duplicate it.

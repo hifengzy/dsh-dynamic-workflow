@@ -22,6 +22,9 @@ export class ScriptError extends Error {
   }
 }
 
+/** Deterministic model-side failure (FR-352); imported for the outcome check. */
+import { ProviderStopError } from './provider.js'
+
 /** The ask exceeded the model's context even after compaction (FR-354). */
 export class ContextLimit extends Error {
   constructor(message: string) {
@@ -49,6 +52,8 @@ export interface AskRequest {
   instructions: string
   schema?: unknown
   signal: AbortSignal
+  /** Provider retry state, surfaced to the panel; never reaches the script. */
+  onProvider?: (state: 'waiting' | 'resumed', detail?: string) => void
 }
 
 export interface AskResponse {
@@ -62,6 +67,7 @@ export type RunEvent =
   | { type: 'report'; item: unknown; artifactId?: string }
   | { type: 'agent'; name: string; state: 'idle' | 'busy' | 'done' }
   | { type: 'artifact'; summary: ArtifactSummary }
+  | { type: 'provider'; state: 'waiting' | 'resumed'; detail?: string }
   | { type: 'preset'; id: string; kind: ArtifactDecl['kind']; spec: unknown }
   | { type: 'hole/wait'; hole: PendingHole }
 
@@ -101,6 +107,8 @@ export interface ExecuteOutcome {
   error?: string
   holeWait?: string
   stopped?: boolean
+  /** Deterministic provider failure: settle as stopped:provider with a fix. */
+  providerStop?: { code: string; message: string; fix: string }
 }
 
 interface AgentState {
@@ -128,6 +136,9 @@ export async function executeScript(input: ExecuteInput): Promise<ExecuteOutcome
   const logsBefore = journal.all(['log']).length
   let reportCount = 0
   let reportBytes = 0
+  // A deterministic provider stop must escape the script's try/catch (FR-352):
+  // the host records it here and the outcome wins over whatever the script returns.
+  let providerStop: { code: string; message: string; fix: string } | undefined
   let logCount = 0
 
   const keyCounters = new Map<string, number>()
@@ -200,13 +211,27 @@ export async function executeScript(input: ExecuteInput): Promise<ExecuteOutcome
       await acquire()
       try {
         guard()
-        const request: AskRequest = { runId: input.runId, instructions: text, signal }
+        const request: AskRequest = {
+          runId: input.runId,
+          instructions: text,
+          signal,
+          onProvider: (state, detail) => host.emit({ type: 'provider', state, ...(detail !== undefined ? { detail } : {}) }),
+        }
         if (state.name !== undefined) request.agentName = state.name
         if (persona?.system !== undefined) request.persona = persona.system
         if (persona?.model !== undefined) request.model = persona.model
         if (persona?.budget?.webSearch !== undefined) request.webSearchBudget = persona.budget.webSearch
         if (schema !== undefined) request.schema = schema
-        const response = await host.ask(request)
+        let response: AskResponse
+        try {
+          response = await host.ask(request)
+        } catch (error) {
+          const stop = error as { providerStop?: true; code?: string; message?: string; fix?: string }
+          if (stop.providerStop === true) {
+            providerStop = { code: String(stop.code ?? 'PROVIDER'), message: String(stop.message ?? ''), fix: String(stop.fix ?? '') }
+          }
+          throw error
+        }
         const value = schema !== undefined ? response.structured : response.text
         journal.append('ask/result', key, { hash, text: response.text, structured: response.structured })
         guard()
@@ -542,10 +567,13 @@ export async function executeScript(input: ExecuteInput): Promise<ExecuteOutcome
     await Promise.all([...pendingPublishes])
     // The return value is part of the record, so a snapshot read in a later
     // process still shows what the run produced.
+    if (providerStop !== undefined) return { providerStop }
     journal.append('run/settle', undefined, { status: 'completed', result: serializableResult(result) })
     return { result }
   } catch (error) {
     if (error instanceof HoleWait) return { holeWait: error.holeId }
+    if (providerStop !== undefined) return { providerStop }
+    if (error instanceof ProviderStopError) return { providerStop: { code: error.code, message: error.message, fix: error.fix } }
     if (signal.aborted) return { stopped: true }
     const message = error instanceof Error ? `${error.name === 'Error' ? '' : error.name + ': '}${error.message}` : String(error)
     journal.append('error', undefined, { message })

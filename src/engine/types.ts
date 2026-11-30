@@ -173,6 +173,10 @@ export interface ConfirmationPayload {
 
 /** Snapshot shape returned by GetWorkflowRun. */
 export interface RunSnapshot {
+  /** Present while the runtime is retrying a transient provider failure. */
+  providerWaiting?: { since: number; detail?: string }
+  /** Deterministic provider failure that stopped the run. */
+  errorBlock?: { code: string; message: string; fix: string }
   runId: string
   name: string
   status: RunStatus

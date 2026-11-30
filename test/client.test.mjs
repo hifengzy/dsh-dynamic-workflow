@@ -131,6 +131,7 @@ test('the run reader parses the tagged job lines into panel sections', () => {
       '[artifact] report markdown v1 1 12 .dsh-workflows%2Fruns%2Fdwfrun-1%2Fartifacts%2Freport%2Fv1%2Fcontent.md 报告',
       '[preset] board1 board {"key":"k","status":"s","columns":["todo","done"]}',
       '[report] board1 {"k":"a","s":"todo"}',
+      '[provider] waiting rate limit',
       '普通日志一行',
       '[phase] 汇总',
     ].join('\n'),
@@ -155,6 +156,7 @@ test('the run reader parses the tagged job lines into panel sections', () => {
   assert.equal(parsed.reports.length, 1)
   assert.equal(parsed.reports[0].tag, 'board1')
   assert.deepEqual(parsed.reports[0].item, { k: 'a', s: 'todo' })
+  assert.equal(parsed.provider, 'waiting rate limit')
   assert.deepEqual(parsed.logs, ['普通日志一行'])
 })
 

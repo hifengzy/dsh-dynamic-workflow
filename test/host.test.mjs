@@ -57,6 +57,17 @@ function fakeContext(workspace, options = {}) {
   services.set('subagents', {
     async startActivation(spec) {
       activated.push(spec)
+      const providerCode = options.providerErrors !== undefined ? options.providerErrors.shift() : undefined
+      if (providerCode !== undefined) {
+        const failure = new Error(`provider failure ${providerCode}`)
+        failure.code = providerCode
+        return {
+          childId: `child-fail-${activated.length}`,
+          name: 'child',
+          result: Promise.reject(failure),
+          dispose: async () => undefined,
+        }
+      }
       if (options.askDelayMs !== undefined) await new Promise((resolve) => setTimeout(resolve, options.askDelayMs))
       const index = activated.length
       let release
@@ -964,4 +975,107 @@ return { v };
   assert.ok(panelArtifact !== undefined, 'the un-awaited artifact must land in the snapshot')
   assert.match(panelArtifact.artifactPath, /^\.dsh-workflows\/runs\/[^/]+\/artifacts\/panel\/v1\/content\.md$/)
   assert.ok(text.includes(panelArtifact.artifactPath.replace(/\//g, '%2F')), 'the panel line carries the encoded stored path')
+})
+
+test('transient provider failures retry outside the script and the run completes', async () => {
+  process.env.DWF_PROVIDER_RETRY_MS = '1'
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-provider-ok-'))
+  const fake = fakeContext(workspace, { withJobs: true, providerErrors: ['RATE_LIMIT', 'TRANSPORT'] })
+  const { ctx, tools } = fake
+  const { agent } = makeAgent()
+  const exec = { agent, signal: new AbortController().signal }
+  apply(ctx, CONFIG)
+  await loadContract(tools, exec)
+
+  const prepared = await tools.get('create_workflow').execute(
+    { name: '韧性', script: 'phase("问");\nconst a = agent("调研员");\nconst v = await a.ask("问一句");\nreturn { v };' },
+    exec,
+  )
+  const payload = JSON.parse(prepared.data)
+  const approved = await tools.get('confirm_workflow').execute({ confirmation_id: payload.confirmationId, approve: true }, exec)
+  const runId = /run id：(\S+)/.exec(approved.text)?.[1]
+  const snapshot = await waitFor(tools, runId, exec)
+  assert.equal(snapshot.status, 'completed', snapshot.error)
+  assert.deepEqual(snapshot.result, { v: '子代理回答 3' })
+  const text = fake.jobLines.join('')
+  assert.match(text, /\[provider\] waiting/)
+  assert.match(text, /\[provider\] resumed/)
+})
+
+test('a deterministic provider failure stops the run with a fix block', async () => {
+  process.env.DWF_PROVIDER_RETRY_MS = '1'
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-provider-stop-'))
+  const { ctx, tools } = fakeContext(workspace, { providerErrors: ['QUOTA'] })
+  const { agent } = makeAgent()
+  const exec = { agent, signal: new AbortController().signal }
+  apply(ctx, CONFIG)
+  await loadContract(tools, exec)
+
+  const prepared = await tools.get('create_workflow').execute(
+    {
+      name: '配额停止',
+      script: 'phase("问");\nconst a = agent("调研员");\ntry {\n  await a.ask("问一句");\n  return "caught";\n} catch {\n  return "caught";\n}',
+    },
+    exec,
+  )
+  const payload = JSON.parse(prepared.data)
+  const approved = await tools.get('confirm_workflow').execute({ confirmation_id: payload.confirmationId, approve: true }, exec)
+  const runId = /run id：(\S+)/.exec(approved.text)?.[1]
+  const snapshot = await waitFor(tools, runId, exec)
+  assert.equal(snapshot.status, 'stopped')
+  assert.equal(snapshot.stopReason, 'provider')
+  assert.equal(snapshot.result, undefined, 'the script must not catch a provider stop')
+  assert.match(String(snapshot.error), /QUOTA/)
+  assert.match(String(snapshot.error), /修法：/)
+})
+
+test('ContextLimit is the one provider failure a script can catch', async () => {
+  process.env.DWF_PROVIDER_RETRY_MS = '1'
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-provider-context-'))
+  const { ctx, tools } = fakeContext(workspace, { providerErrors: ['CONTEXT_WINDOW_EXCEEDED'] })
+  const { agent } = makeAgent()
+  const exec = { agent, signal: new AbortController().signal }
+  apply(ctx, CONFIG)
+  await loadContract(tools, exec)
+
+  const prepared = await tools.get('create_workflow').execute(
+    {
+      name: '上下文',
+      script: 'phase("问");\nconst a = agent("调研员");\ntry {\n  await a.ask("问一句");\n  return "missed";\n} catch (error) {\n  return String((error as { name?: string }).name);\n}',
+    },
+    exec,
+  )
+  const payload = JSON.parse(prepared.data)
+  const approved = await tools.get('confirm_workflow').execute({ confirmation_id: payload.confirmationId, approve: true }, exec)
+  const runId = /run id：(\S+)/.exec(approved.text)?.[1]
+  const snapshot = await waitFor(tools, runId, exec)
+  assert.equal(snapshot.status, 'completed', snapshot.error)
+  assert.equal(snapshot.result, 'ContextLimit')
+})
+
+test('a long provider retry raises exactly one stall notice', async () => {
+  process.env.DWF_PROVIDER_RETRY_MS = '80'
+  process.env.DWF_PROVIDER_STALL_MS = '10'
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-provider-stall-'))
+  const { ctx, tools } = fakeContext(workspace, { providerErrors: ['RATE_LIMIT', 'RATE_LIMIT', 'RATE_LIMIT'] })
+  const { agent, messages } = makeAgent()
+  const exec = { agent, signal: new AbortController().signal }
+  apply(ctx, CONFIG)
+  await loadContract(tools, exec)
+
+  const prepared = await tools.get('create_workflow').execute(
+    { name: '等待', script: 'phase("问");\nconst a = agent("调研员");\nreturn { v: await a.ask("问一句") };' },
+    exec,
+  )
+  const payload = JSON.parse(prepared.data)
+  const approved = await tools.get('confirm_workflow').execute({ confirmation_id: payload.confirmationId, approve: true }, exec)
+  const runId = /run id：(\S+)/.exec(approved.text)?.[1]
+  const snapshot = await waitFor(tools, runId, exec)
+  assert.equal(snapshot.status, 'completed', snapshot.error)
+  const texts = messages.map((message) => (message && message.content ? message.content.map((block) => block.text).join('\n') : String(message)))
+  const stalls = texts.filter((text) => text.indexOf('20 分钟') !== -1)
+  assert.equal(stalls.length, 1, `expected one stall notice, saw ${stalls.length}: ${JSON.stringify(texts)}`)
+  assert.match(stalls[0], /无需你采取任何行动/)
+  delete process.env.DWF_PROVIDER_STALL_MS
+  delete process.env.DWF_PROVIDER_RETRY_MS
 })

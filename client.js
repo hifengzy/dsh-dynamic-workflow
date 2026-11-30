@@ -256,6 +256,7 @@ window.__ModuleLoader__.load({
       const presets = []
       const reports = []
       const logs = []
+      let provider = ''
       for (const raw of String(text || '').split('\n')) {
         const line = raw.trim()
         if (line === '') continue
@@ -292,6 +293,7 @@ window.__ModuleLoader__.load({
           presets.push({ id, kind, spec, raw: rest })
           continue
         }
+        if (line.startsWith('[provider] ')) { provider = line.slice(11).trim(); continue }
         if (line.startsWith('[report] ')) {
           const rest = line.slice(9).trim()
           const space = rest.indexOf(' ')
@@ -314,6 +316,7 @@ window.__ModuleLoader__.load({
         artifacts,
         presets,
         reports,
+        provider,
         logs,
       }
     }
@@ -606,7 +609,9 @@ window.__ModuleLoader__.load({
       const parsed = parseJobText(observed)
       const current = active.progress || ''
       const index = phaseIndex(parsed.phases, current)
-      const statusText = active.status === 'running' ? (current || '运行中') : (STATUS_LABEL[active.status] || active.status)
+      const statusText = active.status === 'running'
+        ? (parsed.provider.indexOf('waiting') === 0 ? '等待 provider' : current || '运行中')
+        : (STATUS_LABEL[active.status] || active.status)
 
       const pill = h('button', {
         type: 'button',
@@ -624,6 +629,12 @@ window.__ModuleLoader__.load({
       if (!open) return pill
 
       const sections = []
+      if (parsed.provider !== '') {
+        sections.push(h('div', { key: 'provider', style: Object.assign({}, panelStyles.row, { color: COLORS.muted }) },
+          h('span', { style: Object.assign({}, panelStyles.dot, { background: parsed.provider.indexOf('waiting') === 0 ? COLORS.accent : COLORS.muted }) }),
+          parsed.provider.indexOf('waiting') === 0 ? '等待 provider（无需行动，恢复后自动继续）' : 'provider 已恢复',
+        ))
+      }
       if (parsed.phases.length > 0) {
         sections.push(h('div', { key: 'phases', style: panelStyles.section },
           h('div', { style: panelStyles.sectionTitle }, 'phase 进度'),

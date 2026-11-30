@@ -48,6 +48,8 @@ export interface HostAdapter {
   notify(owner: unknown, notice: RunNotice): void
   /** Push one escalation to the owning session (FR-362). */
   notifyQuestion?(owner: unknown, question: PendingQuestion): void
+  /** Push one plain-text notice (the provider stall hint, FR-353). */
+  notifyText?(owner: unknown, text: string): void
   /** Optional live progress channel (job output / panel); no-op when absent. */
   progress?(runId: string, kind: 'log' | 'phase' | 'report', text: string): void
 }
@@ -111,6 +113,12 @@ interface RunRecord {
   concurrency: { value: number }
   /** Set by AmendWorkflow before stopping a running predecessor. */
   supersedeRequested?: boolean
+  /** Active provider retry (FR-351/353); cleared on recovery or settlement. */
+  providerWaiting?: { since: number; detail?: string }
+  /** One-shot stall timer: the 20-minute notice fires at most once per retry. */
+  stallTimer?: ReturnType<typeof setTimeout>
+  /** Deterministic provider failure carried into the settle notice (FR-352). */
+  errorBlock?: { code: string; message: string; fix: string }
 }
 
 interface PendingConfirmation {
@@ -313,6 +321,12 @@ export class WorkflowService {
           record.state.status = 'stopped'
           record.state.stopReason = record.state.stopReason ?? 'user'
         }
+      } else if (outcome.providerStop !== undefined) {
+        record.state.status = 'stopped'
+        record.state.stopReason = 'provider'
+        record.errorBlock = outcome.providerStop
+        record.state.error = `provider ${outcome.providerStop.code}：${outcome.providerStop.message}\n修法：${outcome.providerStop.fix}`
+        this.emitProgress(record.state.runId, 'log', '[provider] stopped')
       } else if (outcome.holeWait !== undefined) {
         // Still running: the branch waits for FillWorkflowHole. Nothing settles.
         record.state.status = 'running'
@@ -327,6 +341,9 @@ export class WorkflowService {
       if (record.state.status !== 'running') {
         this.progressAttached.delete(record.state.runId)
         this.progressBacklog.delete(record.state.runId)
+        if (record.stallTimer !== undefined) clearTimeout(record.stallTimer)
+        record.stallTimer = undefined
+        record.providerWaiting = undefined
         this.cancelQuestions(record.state.runId, 'run 已结束，问题作废')
         record.state.finishedAt = new Date().toISOString()
         await record.files.writeState(record.state)
@@ -384,6 +401,21 @@ export class WorkflowService {
         void record.files.writeState(record.state)
         break
       }
+      case 'provider': {
+        if (event.state === 'waiting') {
+          if (record.providerWaiting !== undefined) break
+          record.providerWaiting = { since: Date.now(), ...(event.detail !== undefined ? { detail: event.detail } : {}) }
+          this.emitProgress(record.state.runId, 'log', `[provider] waiting${event.detail !== undefined ? ` ${event.detail}` : ''}`)
+          this.armStallNotice(record)
+        } else {
+          if (record.providerWaiting === undefined) break
+          record.providerWaiting = undefined
+          if (record.stallTimer !== undefined) clearTimeout(record.stallTimer)
+          record.stallTimer = undefined
+          this.emitProgress(record.state.runId, 'log', '[provider] resumed')
+        }
+        break
+      }
       case 'preset':
         record.presets.set(event.id, { kind: event.kind, spec: event.spec })
         let specText = ''
@@ -429,6 +461,8 @@ export class WorkflowService {
       snapshot.artifacts = [...live.artifacts]
       snapshot.presets = [...live.presets.entries()].map(([id, preset]) => ({ id, kind: preset.kind, primary: false }))
       snapshot.pendingQuestions = this.questionsFor(live.state.runId)
+      if (live.providerWaiting !== undefined) snapshot.providerWaiting = { since: live.providerWaiting.since, ...(live.providerWaiting.detail !== undefined ? { detail: live.providerWaiting.detail } : {}) }
+      if (live.errorBlock !== undefined) snapshot.errorBlock = live.errorBlock
       if (live.currentPhase !== undefined) snapshot.currentPhase = live.currentPhase
       if (typeof live.result !== 'undefined') snapshot.result = live.result
       return snapshot
@@ -883,7 +917,34 @@ export class WorkflowService {
     this.emitProgress(runId, 'log', `[manifest] ${record.state.manifest.phases.map((phase) => phase.name).join('|')}`)
   }
 
+  /** Exactly one stall notice per retry episode (FR-353). */
+  private armStallNotice(record: RunRecord): void {
+    if (record.stallTimer !== undefined) return
+    const override = Number(process.env.DWF_PROVIDER_STALL_MS ?? '')
+    const delay = Number.isFinite(override) && override >= 0 ? override : 20 * 60 * 1000
+    record.stallTimer = setTimeout(() => {
+      record.stallTimer = undefined
+      if (record.providerWaiting === undefined || record.state.status !== 'running') return
+      const text = [
+        `[动态工作流 等待] run ${record.state.runId} · ${record.state.name}`,
+        'provider 重试已持续 20 分钟：运行没有坏，无需你采取任何行动；恢复后会自动继续。',
+        '（该提示只发一次；面板上的「等待 provider」标记会随恢复消失。）',
+      ].join('\n')
+      this.emitProgress(record.state.runId, 'log', '等待 provider 已 20 分钟（无需行动）')
+      try {
+        if (this.host.notifyText !== undefined) this.host.notifyText(record.owner, text)
+        else this.host.notify(record.owner, this.buildNotice(record))
+      } catch {
+        // A failed notice must not break the run.
+      }
+    }, delay)
+    record.stallTimer.unref?.()
+  }
+
   buildNotice(record: RunRecord): RunNotice {
+    const errorText = record.state.error ?? (record.errorBlock !== undefined
+      ? `provider ${record.errorBlock.code}：${record.errorBlock.message}\n修法：${record.errorBlock.fix}`
+      : undefined)
     const notice: RunNotice = {
       runId: record.state.runId,
       name: record.state.name,

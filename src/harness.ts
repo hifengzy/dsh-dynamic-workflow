@@ -12,6 +12,7 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { AskRequest, AskResponse } from './engine/runtime.js'
 import type { AskRegistry } from './engine/escalation.js'
 import type { RunNotice } from './engine/types.js'
+import { classifyProviderFailure, fixForCode, ProviderStopError, providerRetryDelay } from './engine/provider.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const ASSET_ROOT = join(here, '..', 'assets')
@@ -117,6 +118,9 @@ function readPackageVersion(): string | undefined {
  * agent is provided by replaying the prior exchanges into the prompt; structured
  * output comes from the host's `outputSchema` support.
  */
+type Activation = Awaited<ReturnType<SubagentRuntime['startActivation']>>
+type ActivationResult = Awaited<Activation['result']>
+
 export async function askSubagent(
   ctx: HarnessContext,
   owner: AgentLike,
@@ -148,41 +152,84 @@ export async function askSubagent(
   if (agentOptions !== undefined) spec.agentOptions = agentOptions
   if (request.schema !== undefined) spec.outputSchema = request.schema
 
-  let activation: Awaited<ReturnType<SubagentRuntime['startActivation']>>
-  try {
-    activation = await subagents.startActivation(spec)
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    if (/ACTIVATION_LIMIT_REACHED/i.test(message)) {
-      // The host caps live children per tree; wait briefly and retry once.
-      await new Promise((resolve) => setTimeout(resolve, 1500))
-      activation = await subagents.startActivation(spec)
+  // ---- provider resilience: the script never sees model-side failures ----
+  let waiting = false
+  let attempt = 0
+  const notifyProvider = (state: 'waiting' | 'resumed', detail?: string): void => {
+    if (state === 'waiting') {
+      if (waiting) return
+      waiting = true
     } else {
-      throw error
+      if (!waiting) return
+      waiting = false
+    }
+    try {
+      request.onProvider?.(state, detail)
+    } catch {
+      // A progress sink must never break the ask.
+    }
+  }
+  const startWithHostCap = async (): Promise<Awaited<ReturnType<SubagentRuntime['startActivation']>>> => {
+    try {
+      return await subagents.startActivation(spec)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (!/ACTIVATION_LIMIT_REACHED/i.test(message)) throw error
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+      return await subagents.startActivation(spec)
     }
   }
 
-  // A subagent may not start its own workflow (FR-1.8): mask the global tool.
-  try {
-    const child = (ctx.get('agents') as { get?(id: string): { ctx?: { tools?: { restrict(rule: unknown): () => void } } } } | undefined)?.get?.(activation.childId)
-    child?.ctx?.tools?.restrict({ deny: ['workflow', 'create_workflow'] })
-  } catch {
-    // Restriction is defense in depth; a missing agent view is not fatal.
+  let activation = await startWithHostCap()
+  let outcome: { result?: ActivationResult } = {}
+  let unbind: () => void = () => undefined
+  const restrictChild = (childId: string): void => {
+    // A subagent may not start its own workflow (FR-1.8): mask the global tool.
+    try {
+      const child = (ctx.get('agents') as { get?(id: string): { ctx?: { tools?: { restrict(rule: unknown): () => void } } } } | undefined)?.get?.(childId)
+      child?.ctx?.tools?.restrict({ deny: ['workflow', 'create_workflow'] })
+    } catch {
+      // Restriction is defense in depth; a missing agent view is not fatal.
+    }
   }
-
-  // The child may call escalate_workflow_question while this ask runs; the
-  // registry is what tells that tool which run and which escalation budget it is
-  // serving. Binding happens before awaiting the result, so the window is the
-  // model's own first turn.
-  const unbind = escalations.bind(activation.childId, {
-    runId,
-    ...(request.agentName !== undefined ? { agentName: request.agentName } : {}),
-    signal: request.signal,
-    questions: 0,
-  })
-
+  for (;;) {
+    restrictChild(activation.childId)
+    // Binding happens before awaiting the result, so the window is the model's
+    // own first turn; a retry rebinds the new child.
+    unbind = escalations.bind(activation.childId, {
+      runId,
+      ...(request.agentName !== undefined ? { agentName: request.agentName } : {}),
+      signal: request.signal,
+      questions: 0,
+    })
+    try {
+      outcome = { result: await activation.result }
+      notifyProvider('resumed')
+      break
+    } catch (error) {
+      unbind()
+      void activation.dispose().catch(() => undefined)
+      if (request.signal.aborted) throw error
+      const classified = classifyProviderFailure(error)
+      if (classified.class === 'transient') {
+        notifyProvider('waiting', classified.detail)
+        await new Promise((resolve) => setTimeout(resolve, providerRetryDelay(attempt++)))
+        activation = await startWithHostCap()
+        continue
+      }
+      if (classified.class === 'deterministic') {
+        throw new ProviderStopError(classified.code, fixForCode(classified.code), classified.detail)
+      }
+      if (classified.class === 'context') {
+        const limit = new Error(`ask 超出模型上下文：${classified.detail || '请拆小 ask'}`)
+        limit.name = 'ContextLimit'
+        throw limit
+      }
+      throw error
+    }
+  }
+  const result = outcome.result as ActivationResult
   try {
-    const result = await activation.result
     const text = result.output
       .filter((block) => block.type === 'text' && typeof block.text === 'string')
       .map((block) => block.text as string)
