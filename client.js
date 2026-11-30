@@ -459,11 +459,8 @@ window.__ModuleLoader__.load({
       }
     }
 
-    return {
-      inject: ['slots'],
-      // Test seam: the parsing contract is unit-tested without a browser.
-      __parseJobText: parseJobText,
-      apply(ctx) {
+    /** Register every contribution; kept out of `apply` so a throw is contained. */
+    function boot(ctx) {
         ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
           name: 'plugins.row.config',
           key: ROW_KEY,
@@ -509,6 +506,19 @@ window.__ModuleLoader__.load({
           })
         } catch (error) {
           console.error('[dynamic-workflow] dock registration failed', error)
+        }
+    }
+
+    return {
+      inject: ['slots'],
+      // Test seam: the parsing contract is unit-tested without a browser.
+      __parseJobText: parseJobText,
+      apply(ctx) {
+        console.info('[dynamic-workflow] apply start')
+        try {
+          boot(ctx)
+        } catch (error) {
+          console.error('[dynamic-workflow] apply failed', error)
         }
       },
     }

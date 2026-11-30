@@ -107,7 +107,7 @@ test('the run panel registers on the composer dock when the jobs service exists'
   const dock = registrations.find((entry) => entry.spec.name === 'conversation.composer.dock')
   assert.ok(dock !== undefined)
   assert.equal(dock.spec.id, 'dynamic-workflow-run')
-  assert.equal(dock.spec.order, 15)
+  assert.equal(dock.spec.order, 1)
   const face = dock.spec.inject()
   assert.equal(typeof face.jobsSource, 'object')
   assert.equal(typeof face.jobsSource.getSnapshot, 'function')
