@@ -17,6 +17,10 @@ Then install this directory as a bundle (**Plugins → Add plugin**, or
 `plugin_manager` `install_bundle` with this absolute path). The profile links the
 directory, so `node_modules/` and `dist/` must exist beforehand.
 
+Development loop: rebuild, then toggle the plugin row off and on (or
+remove + install) so the Host loads a fresh module generation — replacing files
+under a running profile does not reload the JS already imported.
+
 ## Use
 
 1. `/workflow 调研这三个 CLI 的取舍` (or say "use a workflow") in a session.
