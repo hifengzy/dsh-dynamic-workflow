@@ -34,6 +34,13 @@
 - 关键坑：客户端 `ctx.get('jobs')` 返回 undefined（未声明服务不注入），必须 `ctx.inject(['jobs'], cb)`；`sidebarRight` 同理；客户端 bundle 改动后需重启 App（HMR 的 9230 通道在非 dev 模式不可用）。
 - artifact 行带**存储副本**路径（`.dsh-workflows/runs/<id>/artifacts/<id>/v<N>/…`），「打开」经 `ctx.sidebarRight.openResource('dsh-resource://file/session/<sessionId>/<path>')` 复用原生预览；另有「复制路径」。
 
+## provider 韧性（单测验证）
+
+- 瞬态错误：`askSubagent` 内换新子代理无限重试，指数退避；重试期间 `providerWaiting` 进快照、面板显示「等待 provider」；满 20 分钟恰一次「无需行动」提示（`DWF_PROVIDER_STALL_MS` 供测试覆盖）。
+- 确定性错误：`stopped` + `stopReason: provider` + `provider <code>：… 修法：…` 错误块（快照 `error` 与完成通知都带）；脚本的 `try`/`catch` **挡不住** provider stop（runtime 记录后优先于脚本返回值落定）。
+- `ContextLimit`：唯一可被脚本捕获的模型侧错误。
+- 证据：`test/host.test.mjs` 四条用例；未用真实 provider 桩跑 AC-509(1)，也未验证「自适应降低扇出」。
+
 ## 下一步
 
 1. M0 剩余项收口：escalation（子代理提问/应答）、provider 确定性错误分类为 `stopped/provider`、`superseded` 路径；面板与 `/workflow` 的用户侧验收已完成。<!-- task:m0-acceptance -->

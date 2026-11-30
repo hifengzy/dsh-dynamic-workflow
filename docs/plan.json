@@ -388,8 +388,8 @@
       "stage": "m0",
       "title": "provider 韧性",
       "summary": "瞬时错误无限自动重试、确定性错误转 stopped:provider、卡住超 20 分钟恰一次等待提示。",
-      "detail": "实现 NFR-507/509 与 AC-509：瞬时限流/过载/网络错误在脚本视野外重试，期间 run 仍为运行中并带等待标记；确定性错误转 stopped:provider 并附修复指引；20 分钟提示恰一次且恢复后不重复。脚本侧不提供重试语义。",
-      "status": "planned",
+      "detail": "错误分层（瞬态/确定性/上下文）、无限重试与退避、stopped:provider + 错误块、20 分钟恰好一次提示、ContextLimit 可捕获；provider stop 穿透脚本 catch。单测 4 例。未做自适应扇出与真实 provider 桩。",
+      "status": "done",
       "basis": "documented",
       "human": {
         "type": "none"

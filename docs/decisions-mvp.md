@@ -117,6 +117,13 @@
 - **理由**：FR-345 要求片段里的命令先经用户同意；试车台没有后台运行，无法用「批准后启动」的两阶段门控，用问题卡片或显式参数是最小可行且不丢确认语义的做法。
 - **影响**：`chat` 配置下主 agent 必须自己先问用户，再带参数重调；片段内的 `run.id` 是 `dwfeval-` 一次性占位。
 
+## D20 provider 韧性：分层 + 无限重试 + stopped:provider
+
+- **决策**：模型侧错误在 `askSubagent` 内分层，脚本永不感知。瞬态（`RATE_LIMIT`/`SERVER`/`STREAM_CLOSED`/`TIMEOUT`/`TRANSPORT`，以及 message 里的 rate limit/overload/429/5xx/网络类）→ 换一个新子代理**无限重试**，指数退避 1s→30s（`DWF_PROVIDER_RETRY_MS` 可覆盖，供测试）；重试期间 run 仍为运行中，面板显示「等待 provider」，满 20 分钟恰发一次「无需行动」提示（`DWF_PROVIDER_STALL_MS` 可覆盖）。确定性（`QUOTA`/`ACCOUNT_QUOTA`/`INVALID_CREDENTIAL`/`NO_CREDENTIAL`/`MODEL_UNSUPPORTED`/`UNKNOWN_MODEL`/`NO_ADAPTER`/`AUTH` 及 401/403/余额/套餐类文案）→ 抛 `ProviderStopError`，整运行以 `stopped` 落定、`stopReason: provider`，通知带 `provider <code>：… 修法：…` 错误块。上下文超限 → 脚本可捕获的 `ContextLimit`。
+- **实现要点**：provider stop 必须**穿透脚本的 `try`/`catch`**——runtime 在 `host.ask` 失败时记录 `providerStop`，落定前优先返回它，所以脚本即使 catch 也仍以 stopped 落定。重试换新子代理时会重新绑定 escalation。
+- **影响/偏差**：未实现「随重试自适应降低并发扇出」（FR-351 的次要行为）；20 分钟提示的正文固定写「20 分钟」，测试用 `DWF_PROVIDER_STALL_MS` 缩短计时。
+- **替代方案**：依赖 DSH LLM 层自带的 retry（`dsh-llm` 的 retry policy）不再重复实现——但 LLM 层重试次数有限且不改变 run 状态，无法满足「无限重试 + 面板等待标记 + 20 分钟提示」，故在子代理层再包一层。
+
 ## D19 运行面板：借用 client jobs 服务 + 带标签的 job 输出行
 
 - **决策**：不做插件私有的 Host→Client 数据通道。运行面板注册在 `conversation.composer.dock`（输入框下方状态行），通过 Client 的 `jobs` 服务（`ctx.jobs.state` / `watchRows` / `observe` / `kill`）读取本会话那条 `kind=workflow` 的系统 job，并解析 Host 写入该 job 输出的**带标签行**：`[manifest] 阶段1|阶段2`、`[agent] 名字 状态`、`[artifact] id kind vN primary 字节 标题 路径`、`[preset] id kind {spec}`、`[report] 标签 {条目}`。面板折叠成一颗药丸（空闲显示「待运行」，运行中显示当前 phase，可停止），展开后是 phase 时间线、子代理卡片、artifact 清单（可复制路径）、仪表盘（metrics 数值块 / table 表格 / board 看板 / chart 折线）与 log 尾部。
