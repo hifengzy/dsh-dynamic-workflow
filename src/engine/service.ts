@@ -376,6 +376,7 @@ export class WorkflowService {
       snapshot.logs = live.logs.slice(-200)
       snapshot.reports = [...live.reports]
       snapshot.artifacts = [...live.artifacts]
+      snapshot.presets = [...live.presets.entries()].map(([id, preset]) => ({ id, kind: preset.kind, primary: false }))
       if (live.currentPhase !== undefined) snapshot.currentPhase = live.currentPhase
       if (typeof live.result !== 'undefined') snapshot.result = live.result
       return snapshot
@@ -576,6 +577,7 @@ export class WorkflowService {
       status: record.state.status,
       reportedItems: [...record.reports],
       artifacts: [...record.artifacts],
+      presets: [...record.presets.entries()].map(([id, preset]) => ({ id, kind: preset.kind, primary: false })),
       scriptPath: record.state.scriptPath,
       finishedAt: record.state.finishedAt ?? new Date().toISOString(),
     }

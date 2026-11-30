@@ -154,6 +154,7 @@ export function snapshotOf(state: RunStateFile, events: JournalEvent[]): RunSnap
   const logs: string[] = []
   const reports: unknown[] = []
   const artifacts: ArtifactSummary[] = []
+  const presets: Array<{ id: string; kind: ArtifactSummary['kind']; primary: boolean }> = []
   const pendingHoles: PendingHole[] = []
   let currentPhase: string | undefined
   let result: unknown
@@ -181,6 +182,13 @@ export function snapshotOf(state: RunStateFile, events: JournalEvent[]): RunSnap
           const existing = artifacts.findIndex((a) => a.id === summary.id)
           if (existing >= 0) artifacts[existing] = summary
           else artifacts.push(summary)
+        }
+        break
+      }
+      case 'artifact/declare': {
+        const declared = data as { id?: string; kind?: ArtifactSummary['kind'] } | undefined
+        if (declared?.id !== undefined && declared.kind !== undefined && !presets.some((p) => p.id === declared.id)) {
+          presets.push({ id: declared.id, kind: declared.kind, primary: false })
         }
         break
       }
@@ -219,6 +227,7 @@ export function snapshotOf(state: RunStateFile, events: JournalEvent[]): RunSnap
     logs: logs.slice(-200),
     reports,
     artifacts,
+    presets,
     pendingHoles,
   }
   if (state.stopReason !== undefined) snapshot.stopReason = state.stopReason

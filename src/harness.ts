@@ -332,6 +332,10 @@ export function renderNotice(notice: RunNotice): string {
     lines.push('已落定条目：')
     for (const item of notice.reportedItems.slice(-20)) lines.push(`- ${safeJson(item, 800)}`)
   }
+  if (notice.presets.length > 0) {
+    lines.push('仪表盘（report 驱动的实时投影）：')
+    for (const preset of notice.presets) lines.push(`- ${preset.id} · ${preset.kind}`)
+  }
   if (notice.artifacts.length > 0) {
     lines.push('artifacts：')
     for (const artifact of notice.artifacts) {

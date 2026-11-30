@@ -116,6 +116,12 @@ export interface PendingHole {
   waitingSince: string
 }
 
+export interface PresetSummary {
+  id: string
+  kind: ArtifactDecl['kind']
+  primary: boolean
+}
+
 export interface RunNotice {
   runId: string
   name: string
@@ -125,6 +131,8 @@ export interface RunNotice {
   result?: unknown
   reportedItems: unknown[]
   artifacts: ArtifactSummary[]
+  /** Dashboards declared by the script (report-driven projections). */
+  presets: PresetSummary[]
   scriptPath: string
   resumedFrom?: string
   finishedAt: string
@@ -159,6 +167,7 @@ export interface RunSnapshot {
   logs: string[]
   reports: unknown[]
   artifacts: ArtifactSummary[]
+  presets: PresetSummary[]
   pendingHoles: PendingHole[]
   result?: unknown
   error?: string

@@ -273,7 +273,7 @@ export function registerWorkflowTools(
         if (runs.length === 0) return { ok: true, text: '本项目还没有运行记录。' }
         const lines = runs.map(
           (run) =>
-            `${run.runId} · ${run.status}${run.stopReason !== undefined ? `(${run.stopReason})` : ''} · ${run.name} · ${run.phases.length} phases · ${run.artifacts.length} artifacts${run.pendingHoles.length > 0 ? ` · 等补洞 ${run.pendingHoles.length}` : ''} · ${run.scriptPath}`,
+            `${run.runId} · ${run.status}${run.stopReason !== undefined ? `(${run.stopReason})` : ''} · ${run.name} · ${run.phases.length} phases · ${run.artifacts.length} artifacts${run.presets.length > 0 ? ` + ${run.presets.length} presets` : ''}${run.pendingHoles.length > 0 ? ` · 等补洞 ${run.pendingHoles.length}` : ''} · ${run.scriptPath}`,
         )
         return { ok: true, text: lines.join('\n'), data: JSON.stringify(runs.map((r) => ({ runId: r.runId, status: r.status, name: r.name, scriptPath: r.scriptPath }))) }
       },
@@ -383,6 +383,7 @@ export function renderSnapshot(snapshot: RunSnapshot): string {
       if (hole.prompt !== '') lines.push(`  prompt：${hole.prompt}`)
     }
   }
+  if (snapshot.presets.length > 0) lines.push(`仪表盘：${snapshot.presets.map((p) => `${p.id}(${p.kind})`).join(', ')}`)
   if (snapshot.artifacts.length > 0) {
     lines.push(`artifacts：${snapshot.artifacts.map((a) => `${a.id}(${a.kind} v${a.version}${a.primary ? ', primary' : ''})`).join(', ')}`)
   }

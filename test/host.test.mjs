@@ -173,6 +173,7 @@ test('authoring gate, compile diagnostics, confirmation and background run', asy
   assert.equal(activated.length, 1)
   assert.ok(snapshot.reports.some((item) => item.exit === 0))
   assert.ok(snapshot.artifacts.some((artifact) => artifact.id === 'report' && artifact.primary === true))
+  assert.ok(snapshot.presets.some((preset) => preset.id === 'progress' && preset.kind === 'metrics' && preset.primary === false))
   assert.ok(existsSync(join(workspace, '.dsh-workflows', 'runs', runId, 'journal.jsonl')))
 })
 

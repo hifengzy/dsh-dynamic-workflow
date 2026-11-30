@@ -185,7 +185,7 @@ export function analyze(source, file) {
                         }
                         else if (existing === undefined) {
                             const opts = node.arguments[1];
-                            const primary = PRESET_KINDS.has(kind) ? true : hasPrimaryOption(opts);
+                            const primary = hasPrimaryOption(opts);
                             if (primary) {
                                 primaryIds.add(id);
                                 if (primaryIds.size > 1)

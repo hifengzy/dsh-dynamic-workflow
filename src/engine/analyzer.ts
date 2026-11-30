@@ -206,7 +206,7 @@ export function analyze(source: string, file: string): AnalyzeResult {
               report(node, '9006', `artifact id「${id}」已用作 ${existing.kind}，一个 id 只能配一种 artifact`)
             } else if (existing === undefined) {
               const opts = node.arguments[1]
-              const primary = PRESET_KINDS.has(kind) ? true : hasPrimaryOption(opts)
+              const primary = hasPrimaryOption(opts)
               if (primary) {
                 primaryIds.add(id)
                 if (primaryIds.size > 1) report(node, '9013', '整个 run 至多一个 artifact 携带 primary: true')

@@ -119,6 +119,7 @@ export function snapshotOf(state, events) {
     const logs = [];
     const reports = [];
     const artifacts = [];
+    const presets = [];
     const pendingHoles = [];
     let currentPhase;
     let result;
@@ -151,6 +152,13 @@ export function snapshotOf(state, events) {
                         artifacts[existing] = summary;
                     else
                         artifacts.push(summary);
+                }
+                break;
+            }
+            case 'artifact/declare': {
+                const declared = data;
+                if (declared?.id !== undefined && declared.kind !== undefined && !presets.some((p) => p.id === declared.id)) {
+                    presets.push({ id: declared.id, kind: declared.kind, primary: false });
                 }
                 break;
             }
@@ -193,6 +201,7 @@ export function snapshotOf(state, events) {
         logs: logs.slice(-200),
         reports,
         artifacts,
+        presets,
         pendingHoles,
     };
     if (state.stopReason !== undefined)

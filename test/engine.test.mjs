@@ -66,8 +66,8 @@ return { exitCode: r.exitCode };
   assert.deepEqual(result.manifest.commands, ['echo'])
   assert.deepEqual(result.manifest.agents, ['调研员·A'])
   assert.deepEqual(
-    result.manifest.artifacts.map((a) => `${a.id}:${a.kind}`),
-    ['board1:board'],
+    result.manifest.artifacts.map((a) => `${a.id}:${a.kind}:${a.primary}`),
+    ['board1:board:false'],
   )
   assert.equal(Object.keys(result.schemas).length, 1)
   assert.match(JSON.stringify(Object.values(result.schemas)[0]), /severity/)
