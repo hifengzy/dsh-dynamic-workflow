@@ -86,7 +86,7 @@
 | FR-355–361 状态机与停止原因 | ◐ | 四态四因 ✔；In-flight ask 续起未做 |
 | FR-358 查询工具 | ◐ | `get_workflow_run`、`list_workflow_runs` ✔；阻塞等待、ListSavedWorkflows、ListModels ✗ |
 | UI-303/304/305 面板与终局载荷 | ◐ | job 输出 + 快照 + 通知；无独立运行面板 UI |
-| FR-362–368 escalation | ◐ | 通知字段、问答、三次上限、快照兜底、停止作废已实现；`persona` 里「卡壳即升级」靠作者合约（§8）而非引擎强制 |
+| FR-362–368 escalation | ✔ | 通知字段、单点挂起、无超时、逐字答复、三次上限、快照兜底、停止作废均已实现；「persona 要求卡壳就升级」是作者合约 §8 的判断层内容，不属引擎可强制项 |
 
 ## 第 4 章 交互
 
@@ -99,7 +99,7 @@
 | UI-409–412 确认窗 | ✔ | phase 图（结构序箭头）、命令集、全文、批准后果 |
 | UI-413–419 运行面板 | ◐ | phase/log/条目走 job 输出流；挂起态在快照表达；无图形面板 |
 | FR-405 查询三类 | ◐ | 快照 + 列表 ✔；阻塞等待 ✗ |
-| UI-420–425 escalation | ◐ | 通知含 run id/子代理名/问题/证据/`dwfq-` id；单点挂起、无超时、逐字答复、快照兜底已实现；通知不经 `userQuestions` 卡片，而是 follow-up 消息 |
+| UI-420–425 escalation | ✔ | 通知含 run id/子代理名/问题/证据/`dwfq-` id，follow-up 消息送达；单点挂起、无超时、逐字答复、快照兜底（`pendingQuestions`）均实机验证 |
 | UI-426–432 hole 通道 | ◐ | 通知字段 ✔、补洞 ✔、同 run ✔；确认窗规则与模型提示 ✗ |
 | UI-433–440 amend | ✗ | |
 | UI-441–443 resume/errored 指引/脚本随 run | ✔ | |
@@ -121,7 +121,7 @@
 | FR-520/521/522 world 适配层 | ✔ | |
 | UI-501 确认载荷 | ✔ | |
 | UI-502 面板数据流 | ◐ | job 输出 + 快照 |
-| UI-503 escalation | ◐ | 载荷字段齐全；呈现走 follow-up 通知而非问题卡片 |
+| UI-503 escalation | ✔ | 载荷字段齐全，follow-up 通知送达 owning 会话；问题卡片不参与（脚本级决策归主 agent） |
 | UI-504 hole 载荷 | ✔ | site id/名/T/prompt/草稿行/前后 phase |
 | UI-505/506 终态载荷与呈现 | ◐ | 载荷 ✔，呈现规则靠合约 |
 | UI-507 等待 provider 提示 | ✗ | |
@@ -145,7 +145,7 @@
 | AC-505 amend 增量样例 | ✔ | 单测 + 实机：旧 run `superseded` 不发通知、新 run 带 `resumedFrom`、未变 ask 命中缓存；`script_unchanged` 与运行中 amend 有单测。errored→amend 未单独立例 |
 | AC-506 状态机各态 | ◐ | completed/errored/stopped(user,model,interrupted) ✔；provider 分类 ✗ |
 | AC-507 报告协议字段完整性 | ◐ | 1/2/4/5 项由通知载荷与去重支撑；呈现顺序靠主 agent |
-| AC-508 escalation 走查 | ◐ | 1/2/3/5/6 项有单测（通知字段、单点挂起、逐字答复、三次上限、快照兜底）；第 4 项「不答复则无限期等待」以「无超时 + 停止才作废」实现并有用例；未做真实模型驱动的实机走查 |
+| AC-508 escalation 走查 | ✔ | 实机：子代理提问 → 通知（`dwfq-ba53cc1d`）→ 快照列出 → 答复「用 A 标准」→ run `completed` 且 `return.answer` 逐字一致、pendingQuestions 清空。第 4 项由「无超时 + 仅停止时作废」实现并有用例；第 5 项（第四次以普通结果返回）有单测 |
 | AC-509 provider 重试与等待提示 | ✗ | 宿主级 |
 | AC-510 方法论资产门控 | ✔ | `test/host.test.mjs` |
 

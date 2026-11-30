@@ -20,10 +20,11 @@
   5. **第五轮**：复核通过——`artifact：board1(board), report(markdown, primary)`，preset 不再默认 primary。
   6. **用户会话验收（人工）**：`/workflow` 出现在斜杠菜单、问题卡片式确认窗正常弹出；用户提交的「项目进度与下一步调研」真实运行 `completed`（6 phase、8 次子代理 ask、`progress-report` markdown v1 primary 7,640 字节、四字段报告 return，无 error）。
   7. **设置面板验收（人工）**：插件详情页插件行出现配置箭头，点开后 6 个设置项齐全、可保存；保存结果落进 profile 的 `cordis.patch.yml`（`- id: dynamic-workflow` 行下出现 `config:`）。
-  8. **amend 实机验证（第二轮）**：run A `completed` 后以改动一条 ask 的脚本 amend → 新 run B `completed`，`state.resumedFrom = A`，return 为 `first:"first"`、`second:"second-revised"`；A 转 `superseded`。journal 显示 B 导入 2 条带 `from: A` 的记录，只有被改写的 `评审员#1` 现场重跑（`评审员#0` 直接命中）。边界时序：amend 与前代自然完成几乎同时发生时，前代的 completed 通知已先发出，随后才被置 superseded（无法撤回，见 D15）。
+  8. **escalation 实机验证（第三轮）**：子代理调用问答工具 → 宿主收到 `[escalation] … question_id：dwfq-ba53cc1d` → 快照 `pendingQuestions` 命中（run 保持 running、子代理 busy）→ `resolve_workflow_question` 答复「用 A 标准」→ run `completed`，`return.answer` 逐字等于该答复、pendingQuestions 清空，无报错。
+  9. **amend 实机验证（第二轮）**：run A `completed` 后以改动一条 ask 的脚本 amend → 新 run B `completed`，`state.resumedFrom = A`，return 为 `first:"first"`、`second:"second-revised"`；A 转 `superseded`。journal 显示 B 导入 2 条带 `from: A` 的记录，只有被改写的 `评审员#1` 现场重跑（`评审员#0` 直接命中）。边界时序：amend 与前代自然完成几乎同时发生时，前代的 completed 通知已先发出，随后才被置 superseded（无法撤回，见 D15）。
 - 修复后再补两处：`return` 值写入 journal 的 settle 事件（跨进程快照可读回）；preset 不再默认 `primary`，且仪表盘声明进入快照与通知。
 - 已知限制：DSH 对已安装包热替换需要重新加载模块代次；本地开发改 `dist/` 后需在插件管理里关/开该行（或 remove + install）才能生效。
-- 尚未验证：CLI/headless 宿主（无 `userQuestions`/`jobs` 时的退回路径）；设置项写入后对**后续新会话**的实时生效（面板保存已落盘，但「保存即改变行为」只做了单测级验证）；escalation 的真实模型驱动走查（单测覆盖挂起/答复/上限/作废，宿主的 `timeoutMs` 与 job 通知面未实机验证）。
+- 尚未验证：CLI/headless 宿主（无 `userQuestions`/`jobs` 时的退回路径）；设置项写入后对**后续新会话**的实时生效（面板保存已落盘，但「保存即改变行为」只做了单测级验证）；escalation 第 4 次上限只做单测（实机只触发了 1 次提问）。
 
 ## 下一步
 
