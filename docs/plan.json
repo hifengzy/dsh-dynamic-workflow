@@ -438,7 +438,7 @@
       "stage": "m1",
       "title": "M1 完整静态编译器与 analyzer",
       "summary": "phase 覆盖与 marker、literal 检查、artifact id/preset、hole 规则、facade 可调用与模型声明检查。",
-      "detail": "按 §2.11 与 SKILL.md §16.3 实现全量规则：每 phase 头部 marker、每 phase 至少一个 ask 或 world.run、同名 phase 合并；artifact id ≤64 字符且 literal、一个 id 一个 kind、恰一个 primary、preset 声明位置；hole 的显式类型参数、名字唯一性、内联 await、body 不读其后声明（9012）；facade 直接可调用（9001）、补洞引入新模型（9011）。诊断编号目录由 spec-decisions 拍板。",
+      "detail": "已实现 9001–9015 全量规则（别名、禁用 API、确定性、phase 标记、world.run 命令字面量、artifact id/kind/primary、report tag/JSON、preset 顶层、hole 规则）与数据流箭头。FR-218（每阶段至少一 ask/world.run）暂不强制，见 D22。",
       "status": "planned",
       "basis": "documented",
       "human": {
