@@ -128,6 +128,8 @@ export class WorkflowService {
   private readonly settleWaiters = new Map<string, Array<(notice: RunNotice) => void>>()
   private readonly questions = new Map<string, PendingQuestion & { resolve(text: string): void; reject(error: Error): void }>()
   private readonly settled = new Map<string, RunNotice>()
+  private readonly progressAttached = new Set<string>()
+  private readonly progressBacklog = new Map<string, Array<{ kind: 'log' | 'phase' | 'report'; text: string }>>()
 
   constructor(private readonly host: HostAdapter) {}
 
@@ -250,8 +252,6 @@ export class WorkflowService {
     }
     await record.files.writeState(record.state)
     this.runs.set(record.state.runId, record)
-    // The panel needs the approved phase list before the first marker fires.
-    this.host.progress?.(record.state.runId, 'log', `[manifest] ${record.state.manifest.phases.map((phase) => phase.name).join('|')}`)
     void this.launch(record)
     return {
       status: 'started',
@@ -325,6 +325,8 @@ export class WorkflowService {
       }
 
       if (record.state.status !== 'running') {
+        this.progressAttached.delete(record.state.runId)
+        this.progressBacklog.delete(record.state.runId)
         this.cancelQuestions(record.state.runId, 'run 已结束，问题作废')
         record.state.finishedAt = new Date().toISOString()
         await record.files.writeState(record.state)
@@ -359,7 +361,7 @@ export class WorkflowService {
         break
       case 'report':
         record.reports.push(event.item)
-        this.host.progress?.(
+        this.emitProgress(
           record.state.runId,
           'log',
           `[report]${event.artifactId !== undefined ? ` ${event.artifactId}` : ''} ${safeStringify(event.item)}`,
@@ -368,13 +370,13 @@ export class WorkflowService {
       case 'agent':
         record.agents.set(event.name, event.state === 'busy' ? 'busy' : event.state === 'done' ? 'done' : 'idle')
         // Tagged lines let the panel rebuild subagent cards without a new wire.
-        this.host.progress?.(record.state.runId, 'log', `[agent] ${event.name} ${event.state}`)
+        this.emitProgress(record.state.runId, 'log', `[agent] ${event.name} ${event.state}`)
         break
       case 'artifact': {
         const index = record.artifacts.findIndex((a) => a.id === event.summary.id)
         if (index >= 0) record.artifacts[index] = event.summary
         else record.artifacts.push(event.summary)
-        this.host.progress?.(
+        this.emitProgress(
           record.state.runId,
           'log',
           `[artifact] ${event.summary.id} ${event.summary.kind} v${event.summary.version}${event.summary.primary ? ' primary' : ''} ${event.summary.bytes}B${event.summary.title !== undefined ? ` ${event.summary.title}` : ''}`,
@@ -384,7 +386,7 @@ export class WorkflowService {
       }
       case 'preset':
         record.presets.set(event.id, { kind: event.kind, spec: event.spec })
-        this.host.progress?.(record.state.runId, 'log', `[preset] ${event.id} ${event.kind}`)
+        this.emitProgress(record.state.runId, 'log', `[preset] ${event.id} ${event.kind}`)
         break
       case 'hole/wait':
         if (!record.pendingHoles.some((h) => h.holeId === event.hole.holeId)) record.pendingHoles.push(event.hole)
@@ -786,7 +788,7 @@ export class WorkflowService {
       })
       record.journal.append('question/ask', questionId, pending)
       this.host.notifyQuestion?.(record.owner, pending)
-      this.host.progress?.(input.runId, 'log', `子代理提问（${input.agentName ?? '匿名'}）：${input.question}`)
+      this.emitProgress(input.runId, 'log', `子代理提问（${input.agentName ?? '匿名'}）：${input.question}`)
     })
     record.journal.append('question/answer', questionId, { answer })
     return answer
@@ -837,6 +839,41 @@ export class WorkflowService {
       maxConcurrency: limit,
       message: `已原地调整并发上限为 ${limit}：同一 run、未打停、未重跑任何步骤。`,
     }
+  }
+
+  // -------------------------------------------------------------------------
+  // progress plumbing for the run panel
+  // -------------------------------------------------------------------------
+  /**
+   * Lines written before a background job attaches are buffered, so the panel
+   * sees the phase manifest and the first subagent states even though the job is
+   * created after the run starts.
+   */
+  private emitProgress(runId: string, kind: 'log' | 'phase' | 'report', text: string): void {
+    if (this.progressAttached.has(runId)) {
+      this.host.progress?.(runId, kind, text)
+      return
+    }
+    const backlog = this.progressBacklog.get(runId) ?? []
+    if (backlog.length < 500) backlog.push({ kind, text })
+    this.progressBacklog.set(runId, backlog)
+  }
+
+  /** Flush buffered lines once the caller has attached a job sink, then stream live. */
+  attachProgress(runId: string): void {
+    if (this.progressAttached.has(runId)) return
+    this.progressAttached.add(runId)
+    const backlog = this.progressBacklog.get(runId)
+    this.progressBacklog.delete(runId)
+    if (backlog === undefined) return
+    for (const line of backlog) this.host.progress?.(runId, line.kind, line.text)
+  }
+
+  /** Announce the approved phase list once a sink exists (the panel timeline). */
+  announceManifest(runId: string): void {
+    const record = this.runs.get(runId)
+    if (record === undefined) return
+    this.emitProgress(runId, 'log', `[manifest] ${record.state.manifest.phases.map((phase) => phase.name).join('|')}`)
   }
 
   buildNotice(record: RunRecord): RunNotice {

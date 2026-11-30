@@ -282,6 +282,8 @@ export function registerWorkflowTools(
       },
       render: renderNotice,
     })
+    service.attachProgress(started.runId)
+    service.announceManifest(started.runId)
     return {
       ok: true,
       text: [
@@ -346,6 +348,8 @@ export function registerWorkflowTools(
           },
           render: renderNotice,
         })
+        service.attachProgress(result.runId)
+        service.announceManifest(result.runId)
         return {
           ok: true,
           text: [

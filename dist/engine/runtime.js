@@ -208,7 +208,7 @@ export async function executeScript(input) {
         const version = previous.length + 1;
         if (previous.length >= 16)
             throw new ScriptError(`artifact ${id} 超过每 id 16 个版本上限`);
-        const result = await host.publishArtifact({
+        const publishing = host.publishArtifact({
             runId: input.runId,
             id,
             kind,
@@ -216,6 +216,15 @@ export async function executeScript(input) {
             ...(payload.content !== undefined ? { content: payload.content } : {}),
             ...(opts !== undefined ? { opts } : {}),
         });
+        const tracked = publishing.then(() => undefined, () => undefined);
+        pendingPublishes.add(tracked);
+        let result;
+        try {
+            result = await publishing;
+        }
+        finally {
+            pendingPublishes.delete(tracked);
+        }
         journal.append('artifact/publish', `artifact:${id}#v${version}`, {
             id,
             kind,
@@ -345,6 +354,9 @@ export async function executeScript(input) {
             return result;
         },
     };
+    // Content artifacts are effects the script may not await; the run must not
+    // settle before their bytes and their publish records are in (UI-417).
+    const pendingPublishes = new Set();
     const channels = [];
     const makeChannel = (name) => {
         const channel = new ChannelRuntime(name);
@@ -433,6 +445,8 @@ export async function executeScript(input) {
     try {
         const main = vm.runInContext(`${input.source}\n;__dwf_main();`, context, { filename: input.scriptPath });
         const result = await withStallWatchdog(main, signal, channels);
+        // Un-awaited content publishes still finish before the run settles.
+        await Promise.all([...pendingPublishes]);
         // The return value is part of the record, so a snapshot read in a later
         // process still shows what the run produced.
         journal.append('run/settle', undefined, { status: 'completed', result: serializableResult(result) });

@@ -37,6 +37,22 @@ function fakeContext(workspace, options = {}) {
     },
   }
   services.set('workingDirectory', { async ensure() { return workspace } })
+  const jobLines = []
+  const jobProgress = []
+  if (options.withJobs === true) {
+    services.set('jobs', {
+      start(spec) {
+        const handle = {
+          append: (text) => jobLines.push(text),
+          updateProgress: (line) => jobProgress.push(line),
+        }
+        const hooks = spec.run(handle)
+        // The panel test never needs the settlement payload itself.
+        if (hooks && hooks.done && typeof hooks.done.catch === 'function') hooks.done.catch(() => undefined)
+        return 'workflow-test-1'
+      },
+    })
+  }
   const releases = []
   services.set('subagents', {
     async startActivation(spec) {
@@ -71,7 +87,16 @@ function fakeContext(workspace, options = {}) {
       return undefined
     },
   })
-  return { ctx, tools, commands, activated, services, releaseAll: () => { for (const release of releases.splice(0)) release() } }
+  return {
+    ctx,
+    tools,
+    commands,
+    activated,
+    services,
+    jobLines,
+    jobProgress,
+    releaseAll: () => { for (const release of releases.splice(0)) release() },
+  }
 }
 
 /**
@@ -899,4 +924,41 @@ test('json parameters may arrive already JSON-encoded', async () => {
   const snapshot = await waitFor(tools, runId, exec)
   assert.equal(snapshot.status, 'completed', snapshot.error)
   assert.deepEqual(snapshot.result, { who: '编码' })
+})
+
+test('the panel job receives the manifest, agent, artifact, preset and report lines', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-panel-lines-'))
+  const fake = fakeContext(workspace, { withJobs: true })
+  const { ctx, tools } = fake
+  const { agent } = makeAgent()
+  const exec = { agent, signal: new AbortController().signal }
+  apply(ctx, CONFIG)
+  await loadContract(tools, exec)
+
+  const script = `
+phase("一问");
+const a = agent("面板测试员");
+const v = await a.ask("只回答 JSON");
+report({ v }, "board1");
+artifact.board("board1", { key: "v", status: "v", columns: ["ok"] });
+artifact.markdown("panel", "# 面板", { primary: true });
+phase("二记");
+log("准备结束");
+return { v };
+`
+  const prepared = await tools.get('create_workflow').execute({ script, name: '面板数据' }, exec)
+  const payload = JSON.parse(prepared.data)
+  const approved = await tools.get('confirm_workflow').execute({ confirmation_id: payload.confirmationId, approve: true }, exec)
+  const runId = /run id：(\S+)/.exec(approved.text)?.[1]
+  const snapshot = await waitFor(tools, runId, exec)
+  assert.equal(snapshot.status, 'completed', snapshot.error)
+
+  const text = fake.jobLines.join('')
+  assert.match(text, /\[manifest\] 一问\|二记/, 'manifest must reach the job even though it is created after approve')
+  assert.match(text, /\[agent\] 面板测试员 busy/, 'the first busy state must be buffered, not lost')
+  assert.match(text, /\[artifact\] panel markdown v1 primary/, 'an un-awaited artifact publish must be recorded and streamed')
+  assert.match(text, /\[preset\] board1 board/)
+  assert.match(text, /\[report\] board1/)
+  assert.ok(fake.jobProgress.includes('一问') || fake.jobProgress.includes('二记'), 'phase progress line must be set')
+  assert.ok(snapshot.artifacts.some((artifact) => artifact.id === 'panel'), 'the un-awaited artifact must land in the snapshot')
 })

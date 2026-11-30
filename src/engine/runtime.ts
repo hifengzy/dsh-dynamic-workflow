@@ -293,7 +293,7 @@ export async function executeScript(input: ExecuteInput): Promise<ExecuteOutcome
     const previous = journal.all(['artifact/publish']).filter((e) => (e.data as { id?: string } | undefined)?.id === id)
     const version = previous.length + 1
     if (previous.length >= 16) throw new ScriptError(`artifact ${id} 超过每 id 16 个版本上限`)
-    const result = await host.publishArtifact({
+    const publishing = host.publishArtifact({
       runId: input.runId,
       id,
       kind,
@@ -301,6 +301,14 @@ export async function executeScript(input: ExecuteInput): Promise<ExecuteOutcome
       ...(payload.content !== undefined ? { content: payload.content } : {}),
       ...(opts !== undefined ? { opts } : {}),
     })
+    const tracked = publishing.then(() => undefined, () => undefined)
+    pendingPublishes.add(tracked)
+    let result: Awaited<typeof publishing>
+    try {
+      result = await publishing
+    } finally {
+      pendingPublishes.delete(tracked)
+    }
     journal.append('artifact/publish', `artifact:${id}#v${version}`, {
       id,
       kind,
@@ -427,6 +435,10 @@ export async function executeScript(input: ExecuteInput): Promise<ExecuteOutcome
     },
   }
 
+  // Content artifacts are effects the script may not await; the run must not
+  // settle before their bytes and their publish records are in (UI-417).
+  const pendingPublishes = new Set<Promise<unknown>>()
+
   const channels: ChannelRuntime[] = []
   const makeChannel = <T,>(name?: string): ChannelRuntime<T> => {
     const channel = new ChannelRuntime<T>(name)
@@ -524,6 +536,8 @@ export async function executeScript(input: ExecuteInput): Promise<ExecuteOutcome
   try {
     const main = vm.runInContext(`${input.source}\n;__dwf_main();`, context, { filename: input.scriptPath }) as Promise<unknown>
     const result = await withStallWatchdog(main, signal, channels)
+    // Un-awaited content publishes still finish before the run settles.
+    await Promise.all([...pendingPublishes])
     // The return value is part of the record, so a snapshot read in a later
     // process still shows what the run produced.
     journal.append('run/settle', undefined, { status: 'completed', result: serializableResult(result) })

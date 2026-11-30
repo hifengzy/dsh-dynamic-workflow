@@ -28,6 +28,10 @@
 - 已知限制：DSH 对已安装包热替换需要重新加载模块代次；本 profile 设了 `patchReload: live`，重建 `dist/` 后可能自动热重载（实机观察到过一次），否则需在插件管理里关/开该行（或 remove + install）。热重载会清空会话内的作者合约门控标记，需要重新 `load_workflow_authoring`。
 - 尚未验证：CLI/headless 宿主（无 `userQuestions`/`jobs` 时的退回路径）；`type: 'json'` 参数在模型侧以字符串形式传参的跨版本行为（客户端已同时接受对象与 JSON 字符串并有单测）；设置项写入后对**后续新会话**的实时生效（面板保存已落盘，但「保存即改变行为」只做了单测级验证）；escalation 第 4 次上限只做单测（实机只触发了 1 次提问）。
 
+## 待人工验收
+
+- 运行面板的视觉呈现：会话头应出现「动态工作流 · <当前 phase>」药丸（仅当本会话有工作流 job），点开是 phase 时间线/子代理/artifact/仪表盘/条目/log。数据面已由单测与实机 job 输出核对（`[manifest]/[agent]/[artifact]/[preset]/[report]` 均会出现），但**外观与位置**需要你在界面上确认一次。
+
 ## 下一步
 
 1. M0 剩余项收口：escalation（子代理提问/应答）、provider 确定性错误分类为 `stopped/provider`、`superseded` 路径；面板与 `/workflow` 的用户侧验收已完成。<!-- task:m0-acceptance -->
