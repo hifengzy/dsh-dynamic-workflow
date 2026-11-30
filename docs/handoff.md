@@ -18,13 +18,15 @@
   3. **第三轮通过（含真实子代理）**：2 个 phase、`ask<Verdict>` 真实调用模型并返回 `{"verdict":"ok"}`，`agents` 显示评审员、耗时 20–30 秒；再次读取状态稳定。
   4. **第四轮**：确认载荷复核，发现 `artifact.markdown` 的 `primary` 未被识别（content 类 artifact 的 options 在第三个实参），已修并补测试。
   5. **第五轮**：复核通过——`artifact：board1(board), report(markdown, primary)`，preset 不再默认 primary。
+  6. **用户会话验收（人工）**：`/workflow` 出现在斜杠菜单、问题卡片式确认窗正常弹出；用户提交的「项目进度与下一步调研」真实运行 `completed`（6 phase、8 次子代理 ask、`progress-report` markdown v1 primary 7,640 字节、四字段报告 return，无 error）。
+  7. **设置面板验收（人工）**：插件详情页插件行出现配置箭头，点开后 6 个设置项齐全、可保存；保存结果落进 profile 的 `cordis.patch.yml`（`- id: dynamic-workflow` 行下出现 `config:`）。
 - 修复后再补两处：`return` 值写入 journal 的 settle 事件（跨进程快照可读回）；preset 不再默认 `primary`，且仪表盘声明进入快照与通知。
 - 已知限制：DSH 对已安装包热替换需要重新加载模块代次；本地开发改 `dist/` 后需在插件管理里关/开该行（或 remove + install）才能生效。
-- 尚未验证：插件详情页设置面板的视觉呈现（需人工在 Plugins 页确认「配置」入口与 8 个字段）；CLI/headless 宿主（无 `userQuestions`/`jobs` 时的退回路径）。
+- 尚未验证：CLI/headless 宿主（无 `userQuestions`/`jobs` 时的退回路径）；设置项写入后对**后续新会话**的实时生效（面板保存已落盘，但「保存即改变行为」只做了单测级验证）。
 
 ## 下一步
 
-1. 人工确认插件详情页设置面板的呈现（Plugins → 动态工作流 → 配置），并在一个**用户会话**里跑一次 `/workflow`（问题卡片式确认）：这两项是当前唯一未实机验证的界面行为。<!-- task:m0-acceptance -->
+1. M0 剩余项收口：escalation（子代理提问/应答）、provider 确定性错误分类为 `stopped/provider`、`superseded` 路径；面板与 `/workflow` 的用户侧验收已完成。<!-- task:m0-acceptance -->
 2. 第二版优先项：`AmendWorkflow`（同名子代理 + 按序字节一致 ask 的缓存导入、`script_unchanged`）、`EvalWorkflowSnippet`、`SaveWorkflow`/`ListSavedWorkflows`、escalation（子代理工具 + `ResolveWorkflowQuestion`）、运行面板 Client UI（phase 进度、子代理卡片、条目流、artifact 卡片）。<!-- task:m1-amend-cache -->
 3. 加固项：脚本改为子进程执行 + 消息协议（当前 `node:vm` 不是安全边界）；把「词法 phase 归属」与「每 phase 至少一 ask」补进 analyzer；provider 确定性错误分类为 `stopped/provider` 并附 error 块。
 4. 文档：`docs/mvp-coverage.md` 随第二版更新；决策 D1–D14 中「已知限制」在实现后同步修订。

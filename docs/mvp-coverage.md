@@ -148,3 +148,12 @@
 | AC-508 escalation 走查 | ✗ | |
 | AC-509 provider 重试与等待提示 | ✗ | 宿主级 |
 | AC-510 方法论资产门控 | ✔ | `test/host.test.mjs` |
+
+## 插件形态验收（本项目目标要求 1–4）
+
+| 项 | 状态 | 证据 |
+| --- | --- | --- |
+| 可在 DSH 插件管理里开启/关闭 | ✔ | `plugin_manager` install/remove、行 disable/enable 均 `applied`；关闭后命令与工具随 Cordis 上下文注销（`test/host.test.mjs` 覆盖注册面） |
+| `/` 菜单出现「动态工作流」并可触发 | ✔ | 用户会话实测：菜单行存在；`/workflow <需求>` 进入创作态 |
+| 插件详情页设置项/开关 | ✔ | 行配置箭头 + 6 个 volatile 设置项，可保存并写入 profile `cordis.patch.yml` |
+| 子功能开关落到设置 | ✔ | `authoringGate`、`confirmation`、`maxConcurrency`、`subagentModel`、`notifyOnSettle` 均实时读取；`commandName` 重载后生效 |
