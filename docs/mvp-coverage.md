@@ -12,7 +12,7 @@
 | FR-1.2 `agent()`/`ask` 是唯一模型入口 | ✔ | facade 全集内无其他模型原语 |
 | FR-1.3 strict + 禁不确定源 | ✔ | `Date.now`/`Math.random`/`process`/`fetch` 编译诊断 + vm 内桩 |
 | FR-1.4 并发与自适应 | ◐ | 并发 semaphore + `ACTIVATION_LIMIT_REACHED` 重试；provider 自适应依赖宿主 `llm-retry` |
-| FR-1.5 amend 缓存导入 | ✗ | `AmendWorkflow` 属第二版 |
+| FR-1.5 amend 缓存导入 | ✔ | 同名子代理 + 按序字节一致 ask 零成本重放；`script_unchanged`、原地调参见 FR-317–326 |
 | FR-1.6 provider 瞬态/确定性错误分层 | ◐ | 瞬态重试由宿主负责；确定性错误未分类为 `stopped/provider` |
 | FR-1.7 `ask<T>` schema + JSDoc 字段描述 | ✔ | TS 类型 → JSON Schema，JSDoc 进 `description` |
 | FR-1.8 子代理不得发起工作流 | ◐ | 子代理创建后 `tools.restrict({deny:['workflow','create_workflow']})` 尽力而为 |
@@ -29,10 +29,10 @@
 | FR-1.19 补洞同 run、草稿改写生效脚本 | ✔ | run id/journal 不变，重启重放 |
 | FR-1.20 终态四值 | ✔ | 另有 `stopReason` 四值 |
 | FR-1.21 脚本路径随 run | ◐ | 快照与通知给出 `scriptPath`；`script_unchanged` 属 amend |
-| FR-1.22 run id 唯一 + `resumedFrom` | ◐ | id 唯一；`resumedFrom` 由 amend 产生，MVP 未启用 |
+| FR-1.22 run id 唯一 + `resumedFrom` | ✔ | amend 铸新 id 并记录 `resumedFrom`；resume 保持原 id |
 | FR-1.23 子代理 FIFO | ✔ | 每 agent 一条 promise 链 |
 | FR-1.24 搜索预算 | ◐ | 预算透传给宿主；宿主无搜索工具时自然 no-op |
-| FR-1.25 世界读缓存失效 | ✗ | 仅 amend 路径需要 |
+| FR-1.25 世界读缓存失效 | ◐ | 实现为「修订 run 首次真实 `world.run` 后不再复用导入的旧记录」——比 PRD 的逐 ask 判据更严，偏保守 |
 
 ## 第 2 章 facade 与编译器
 
@@ -77,7 +77,7 @@
 | UI-301 确认窗内容 | ✔ | 问题卡片（dialog）或对话载荷（chat） |
 | FR-309 批准即后台 | ✔ | job + 通知 |
 | FR-310–316 CreateWorkflow | ◐ | `saved` 源、`ListModels` 未实现 |
-| FR-317–330 AmendWorkflow | ✗ | 第二版 |
+| FR-317–330 AmendWorkflow | ◐ | 打停+导入+重启、新 id、superseded 无通知、`script_unchanged`、原地调参、诊断无副作用均已实现；跨会话/跨 provider 的强制确认窗与「在飞 ask 从中断处续起」未做 |
 | FR-331–337 FillWorkflowHole | ◐ | 体内诊断锚到 fill 文件；fill_unchanged 未做 |
 | FR-338–342 SaveWorkflow | ✗ | |
 | FR-343–346 EvalWorkflowSnippet | ✗ | |
@@ -140,9 +140,9 @@
 | --- | --- | --- |
 | AC-501 编译诊断样例 | ✔ | `test/engine.test.mjs`（行号与消息）+ 实机冒烟 |
 | AC-502 确认窗内容清单 | ◐ | 节点/命令/全文/名称/并发 ✔；箭头为结构序推断 |
-| AC-503 缓存命中与失效 | ✗ | 属 amend |
+| AC-503 缓存命中与失效 | ◐ | 操作一（改一条 ask，另一条命中）与操作三（首次 live `world.run` 后转现场）有测试；操作二（插值常量导致级联失效）由同一机制覆盖但未单独立例 |
 | AC-504 补洞全流程 | ◐ | 1/2/3/7 项 ✔（单测）；4/5/6 项 ✗ |
-| AC-505 amend 增量样例 | ✗ | |
+| AC-505 amend 增量样例 | ◐ | errored→amend 的整链未单独立例；completed→amend 的「旧 run superseded + 新 run + 未变 ask 命中」已覆盖 |
 | AC-506 状态机各态 | ◐ | completed/errored/stopped(user,model,interrupted) ✔；provider 分类 ✗ |
 | AC-507 报告协议字段完整性 | ◐ | 1/2/4/5 项由通知载荷与去重支撑；呈现顺序靠主 agent |
 | AC-508 escalation 走查 | ✗ | |

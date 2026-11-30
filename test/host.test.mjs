@@ -11,7 +11,7 @@ import { WorkflowService } from '../dist/engine/service.js'
  * injection guard: reading a service the plugin did not inject throws, so a
  * bare `ctx.someService` risks nothing only if it goes through `get()`.
  */
-function fakeContext(workspace) {
+function fakeContext(workspace, options = {}) {
   const tools = new Map()
   const commands = []
   const activated = []
@@ -40,6 +40,7 @@ function fakeContext(workspace) {
   services.set('subagents', {
     async startActivation(spec) {
       activated.push(spec)
+      if (options.askDelayMs !== undefined) await new Promise((resolve) => setTimeout(resolve, options.askDelayMs))
       return {
         childId: `child-${activated.length}`,
         name: 'child',
@@ -349,4 +350,199 @@ test('a completed run is readable from disk by a later process', async () => {
   assert.equal(run.status, 'completed')
   assert.deepEqual(run.result, { ok: true, n: 7 })
   assert.equal(run.reports.length, 1)
+})
+
+/** An agent that records what the plugin queues for the model. */
+function makeAgent() {
+  const messages = []
+  const agent = {
+    id: 'agent-amend',
+    session: { id: 'session-amend' },
+    status: 'idle',
+    followup: (message) => messages.push(message),
+    inject: (message) => messages.push(message),
+  }
+  return { agent, messages }
+}
+
+async function loadContract(tools, exec) {
+  await tools.get('load_workflow_authoring').execute({}, exec)
+}
+
+async function waitFor(tools, runId, exec, wanted = (snapshot) => snapshot.status !== 'running', attempts = 200) {
+  let snapshot
+  for (let i = 0; i < attempts; i++) {
+    snapshot = JSON.parse((await tools.get('get_workflow_run').execute({ run_id: runId }, exec)).data)
+    if (wanted(snapshot)) return snapshot
+    await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+  return snapshot
+}
+
+test('amend imports unchanged asks from the predecessor and runs the changed one live', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-amend-'))
+  const { ctx, tools, activated } = fakeContext(workspace)
+  const { agent } = makeAgent()
+  const exec = { agent, signal: new AbortController().signal }
+  apply(ctx, CONFIG)
+  await loadContract(tools, exec)
+
+  const seed = `
+phase("问两位");
+const reviewer = agent("评审员");
+const first = await reviewer.ask("问题一");
+const second = await reviewer.ask("问题二");
+return { first, second };
+`
+  const prepared = await tools.get('create_workflow').execute({ script: seed, name: '修订基线' }, exec)
+  const payload = JSON.parse(prepared.data)
+  const approved = await tools.get('confirm_workflow').execute({ confirmation_id: payload.confirmationId, approve: true }, exec)
+  const oldRunId = /run id：(\S+)/.exec(approved.text)?.[1]
+  const before = await waitFor(tools, oldRunId, exec)
+  assert.equal(before.status, 'completed')
+  assert.equal(activated.length, 2)
+
+  const revised = seed.replace('问题二', '问题二改')
+  const amended = await tools.get('amend_workflow').execute({ run_id: oldRunId, script: revised }, exec)
+  assert.equal(amended.ok, true, amended.text)
+  assert.match(amended.text, /已修订并重启/)
+  assert.match(amended.text, new RegExp(`取代 ${oldRunId}`))
+  const newRunId = /新 run id：(\S+?)(（|\n)/.exec(amended.text)?.[1]
+  assert.ok(newRunId !== undefined, amended.text)
+
+  const successor = await waitFor(tools, newRunId, exec)
+  assert.equal(successor.status, 'completed', successor.error)
+  assert.equal(successor.resumedFrom, oldRunId)
+  // Only the changed ask paid for a model call: three activations total.
+  assert.equal(activated.length, 3, 'the unchanged ask must replay from the imported cache')
+  assert.equal(successor.result.first, before.result.first)
+  assert.notEqual(successor.result.second, before.result.second)
+
+  const predecessor = await waitFor(tools, oldRunId, exec, () => true)
+  assert.equal(predecessor.status, 'superseded')
+})
+
+test('amending with identical path bytes is rejected as script_unchanged', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-amend-same-'))
+  const { ctx, tools } = fakeContext(workspace)
+  const { agent } = makeAgent()
+  const exec = { agent, signal: new AbortController().signal }
+  apply(ctx, CONFIG)
+  await loadContract(tools, exec)
+
+  const prepared = await tools.get('create_workflow').execute(
+    { script: 'phase("一次");\nreturn { ok: true };', name: '字节未变' },
+    exec,
+  )
+  const payload = JSON.parse(prepared.data)
+  const approved = await tools.get('confirm_workflow').execute({ confirmation_id: payload.confirmationId, approve: true }, exec)
+  const runId = /run id：(\S+)/.exec(approved.text)?.[1]
+  await waitFor(tools, runId, exec)
+
+  const before = JSON.parse((await tools.get('list_workflow_runs').execute({}, exec)).data).length
+  const rejected = await tools.get('amend_workflow').execute({ run_id: runId, path: payload.draftPath }, exec)
+  assert.equal(rejected.ok, false)
+  assert.match(rejected.text, /script_unchanged/)
+  const after = JSON.parse((await tools.get('list_workflow_runs').execute({}, exec)).data).length
+  assert.equal(after, before, 'script_unchanged must not create a run')
+
+  // Editing the file makes the same call amend normally.
+  const { writeFileSync } = await import('node:fs')
+  writeFileSync(join(workspace, payload.draftPath), 'phase("一次");\nreturn { ok: false };', 'utf8')
+  const amended = await tools.get('amend_workflow').execute({ run_id: runId, path: payload.draftPath }, exec)
+  assert.equal(amended.ok, true, amended.text)
+})
+
+test('a settings-only amend retunes a live run in place', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-amend-retune-'))
+  const { ctx, tools, activated } = fakeContext(workspace, { askDelayMs: 400 })
+  const { agent } = makeAgent()
+  const exec = { agent, signal: new AbortController().signal }
+  apply(ctx, CONFIG)
+  await loadContract(tools, exec)
+
+  const prepared = await tools.get('create_workflow').execute(
+    { script: 'phase("慢问");\nconst slow = agent("慢");\nconst answer = await slow.ask("慢问题");\nreturn { answer };', name: '调参' },
+    exec,
+  )
+  const payload = JSON.parse(prepared.data)
+  const approved = await tools.get('confirm_workflow').execute({ confirmation_id: payload.confirmationId, approve: true }, exec)
+  const runId = /run id：(\S+)/.exec(approved.text)?.[1]
+  await new Promise((resolve) => setTimeout(resolve, 60))
+
+  const runsBefore = JSON.parse((await tools.get('list_workflow_runs').execute({}, exec)).data).length
+  const retuned = await tools.get('amend_workflow').execute({ run_id: runId, max_concurrency: 3 }, exec)
+  assert.equal(retuned.ok, true, retuned.text)
+  assert.match(retuned.text, /原地调整并发上限/)
+  const runsAfter = JSON.parse((await tools.get('list_workflow_runs').execute({}, exec)).data).length
+  assert.equal(runsAfter, runsBefore, 'retune must not create a run')
+
+  const snapshot = await waitFor(tools, runId, exec)
+  assert.equal(snapshot.status, 'completed')
+  assert.equal(activated.length, 1)
+  const state = JSON.parse((await import('node:fs')).readFileSync(join(workspace, '.dsh-workflows', 'runs', runId, 'state.json'), 'utf8'))
+  assert.equal(state.maxConcurrency, 3)
+})
+
+test('amend diagnostics leave the predecessor untouched', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-amend-bad-'))
+  const { ctx, tools } = fakeContext(workspace)
+  const { agent } = makeAgent()
+  const exec = { agent, signal: new AbortController().signal }
+  apply(ctx, CONFIG)
+  await loadContract(tools, exec)
+
+  const prepared = await tools.get('create_workflow').execute(
+    { script: 'phase("一次");\nreturn { ok: true };', name: '诊断修订' },
+    exec,
+  )
+  const payload = JSON.parse(prepared.data)
+  const approved = await tools.get('confirm_workflow').execute({ confirmation_id: payload.confirmationId, approve: true }, exec)
+  const runId = /run id：(\S+)/.exec(approved.text)?.[1]
+  await waitFor(tools, runId, exec)
+
+  const runsBefore = JSON.parse((await tools.get('list_workflow_runs').execute({}, exec)).data).length
+  const bad = await tools.get('amend_workflow').execute(
+    { run_id: runId, script: 'const cmd = "npm";\nawait world.run(cmd, ["test"]);\nreturn 1;' },
+    exec,
+  )
+  assert.equal(bad.ok, false)
+  assert.match(bad.text, /未停止任何运行、未创建任何运行/)
+  const runsAfter = JSON.parse((await tools.get('list_workflow_runs').execute({}, exec)).data).length
+  assert.equal(runsAfter, runsBefore)
+  const stillCompleted = await waitFor(tools, runId, exec, () => true)
+  assert.equal(stillCompleted.status, 'completed')
+})
+
+test('the imported cache closes after a live world.run in the revision', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-amend-cache-'))
+  const { ctx, tools, activated } = fakeContext(workspace)
+  const { agent } = makeAgent()
+  const exec = { agent, signal: new AbortController().signal }
+  apply(ctx, CONFIG)
+  await loadContract(tools, exec)
+
+  const seed = `
+phase("跑");
+const gate = await world.run("node", ["-e", "console.log(1)"]);
+const reviewer = agent("评审员");
+const answer = await reviewer.ask("同一个问题");
+return { answer, code: gate.exitCode };
+`
+  const prepared = await tools.get('create_workflow').execute({ script: seed, name: '缓存失效' }, exec)
+  const payload = JSON.parse(prepared.data)
+  const approved = await tools.get('confirm_workflow').execute({ confirmation_id: payload.confirmationId, approve: true }, exec)
+  const oldRunId = /run id：(\S+)/.exec(approved.text)?.[1]
+  await waitFor(tools, oldRunId, exec)
+  assert.equal(activated.length, 1)
+
+  // Same ask text, but a different command runs first: the world has moved, so
+  // the imported answer may not describe it any more.
+  const revised = seed.replace('console.log(1)', 'console.log(2)')
+  const amended = await tools.get('amend_workflow').execute({ run_id: oldRunId, script: revised }, exec)
+  assert.equal(amended.ok, true, amended.text)
+  const newRunId = /新 run id：(\S+?)(（|\n)/.exec(amended.text)?.[1]
+  const successor = await waitFor(tools, newRunId, exec)
+  assert.equal(successor.status, 'completed', successor.error)
+  assert.equal(activated.length, 2, 'the ask must run live once the revision touched the world')
 })

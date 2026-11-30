@@ -90,6 +90,13 @@
 - **理由**：Cordis 在插件读取**未注入**服务时直接抛错，连 `ctx.foo !== undefined` 的守卫也会抛——这是实机冒烟第一轮的真实故障（`cannot get property "workingDirectory" without inject`）。可选能力缺失时应降级（对话式确认、follow-up 通知），不应让插件整体不可用。
 - **影响**：缺少 `subagents` 或 `workingDirectory` 的 profile 不会激活本插件（能力上本来也无法运行）；缺少 `jobs` 时退化为直接 follow-up 通知，缺少 `userQuestions` 时退化为 `confirm_workflow` 对话确认。
 
+## D15 修订缓存：导入白名单 + 「首次真实写」关闭
+
+- **决策**：`amend_workflow` 把前代 journal 中**可缓存**的四类记录（`ask/result`、`world/result`、`files/result`、`git/result`）带 `from=<前代 run id>` 导入新 run 的 journal；重放按 kind+key 命中。修订 run 里第一次**真实执行** `world.run` 后，带 `from` 的记录一律不再应答（`excludeInherited`），转为现场执行；本次修订自己产生的记录仍可复用。`report`/`log`/`phase`/`artifact` 属前代自己的投影，不导入。
+- **理由**：PRD FR-326 要求「首个 live 写动作后缓存关闭」，但「哪些 ask 读过/跑过世界」无法在不改造子代理工具面的前提下观测。以「首次真实 `world.run`」为开关是同一时刻的可观测代理，且**偏保守**：宁可多花一些 token，也不复用描述旧世界的答案。
+- **影响**：修订比 PRD 的理论最优略贵（纯答复型 ask 也会在写动作后转为现场）；未导入 hole/fill（生效脚本本身已含补体）与 artifact 版本（版本按 run 计）。
+- **替代方案**：给每个 ask 记录其子代理是否触碰世界——需要子代理工具面埋点，留给加固里程碑。
+
 ## D14 启停语义：卸载式清理，数据保留
 
 - **决策**：插件被禁用/移除时，已注册的命令与工具随 Cordis 上下文销毁立即消失；进行中的 run 标记 `stopped/interrupted`（进程退出亦然）；`.dsh-workflows/` 数据保留，重新启用后可经 `ListWorkflowRuns` 看到并按 `ResumeWorkflowRun` 继续。

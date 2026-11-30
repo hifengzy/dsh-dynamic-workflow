@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { compileScript, spliceHole } from './compiler.js';
 import { executeScript, holeId } from './runtime.js';
 import { ROOT_DIR, RunFiles, newConfirmationId, newRunId, ensureRoot, listRunIds, snapshotOf, writeDraft, } from './store.js';
-import { resolveInside } from './world.js';
+import { resolveInside, toWorkspacePath } from './world.js';
 const CONFIRMATION_TTL_MS = 30 * 60 * 1000;
 export class WorkflowService {
     host;
@@ -90,13 +90,14 @@ export class WorkflowService {
             payload.maxConcurrency = input.maxConcurrency;
         if (input.subagentModel !== undefined)
             payload.subagentModel = input.subagentModel;
+        const maxConcurrency = normalizeConcurrency(input.maxConcurrency);
         const state = {
             runId,
             name,
             status: 'running',
             scriptPath: draftPath,
             startedAt: confirmedAt.toISOString(),
-            maxConcurrency: normalizeConcurrency(input.maxConcurrency),
+            maxConcurrency,
             args: input.args ?? {},
             scriptText: source,
             compiledJs: compiled.js,
@@ -119,6 +120,7 @@ export class WorkflowService {
             agents: new Map(),
             cacheHits: 0,
             cacheMisses: 0,
+            concurrency: { value: maxConcurrency },
         };
         this.confirmations.set(payload.confirmationId, {
             payload,
@@ -133,7 +135,10 @@ export class WorkflowService {
         if (pending === undefined)
             throw new Error(`确认已失效或已被使用：${confirmationId}`);
         this.confirmations.delete(confirmationId);
-        const record = { ...pending.record };
+        const record = {
+            ...pending.record,
+            concurrency: { value: pending.record.state.maxConcurrency },
+        };
         await record.files.writeState(record.state);
         this.runs.set(record.state.runId, record);
         void this.launch(record);
@@ -166,6 +171,7 @@ export class WorkflowService {
         const done = (async () => {
             const outcome = await executeScript({
                 runId: record.state.runId,
+                ...(record.state.resumedFrom !== undefined ? { resumedFrom: record.state.resumedFrom } : {}),
                 workspace: record.workspace,
                 scriptPath: record.state.scriptPath,
                 source: record.state.compiledJs,
@@ -175,6 +181,7 @@ export class WorkflowService {
                 signal: abort.signal,
                 args: record.state.args,
                 maxConcurrency: record.state.maxConcurrency,
+                concurrencyRef: record.concurrency,
                 onHoleWait: (hole) => {
                     if (!record.pendingHoles.some((h) => h.holeId === hole.holeId))
                         record.pendingHoles.push(hole);
@@ -185,7 +192,12 @@ export class WorkflowService {
                     emit: (event) => this.emit(record, event),
                 },
             });
-            if (outcome.stopped) {
+            if (record.supersedeRequested === true) {
+                // A revision replaced this run: superseded is terminal and silent (FR-323).
+                record.state.status = 'superseded';
+                delete record.state.stopReason;
+            }
+            else if (outcome.stopped) {
                 if (record.state.status === 'running') {
                     record.state.status = 'stopped';
                     record.state.stopReason = record.state.stopReason ?? 'user';
@@ -212,7 +224,10 @@ export class WorkflowService {
                 for (const waiter of this.settleWaiters.get(record.state.runId) ?? [])
                     waiter(notice);
                 this.settleWaiters.delete(record.state.runId);
-                this.host.notify(record.owner, notice);
+                // superseded runs never announce themselves (FR-323); a job that waited
+                // on them still resolves, its notice carries the superseded detail.
+                if (record.state.status !== 'superseded')
+                    this.host.notify(record.owner, notice);
             }
         })();
         record.execution = { abort, done };
@@ -329,6 +344,7 @@ export class WorkflowService {
             agents: new Map(),
             cacheHits: 0,
             cacheMisses: 0,
+            concurrency: { value: state.maxConcurrency },
         };
         this.runs.set(runId, record);
         return record;
@@ -473,6 +489,135 @@ export class WorkflowService {
         }
         return { status: 'stopped', runId: input.runId, message: '已停止；可用 resume 原样续跑。' };
     }
+    /**
+     * AmendWorkflow (PRD 3.3): one call stops a live predecessor, imports its
+     * settled work as cache, and starts a new run under a new id.
+     */
+    async amend(input) {
+        if (input.script !== undefined && input.path !== undefined)
+            throw new Error('script 与 path 必须恰好传一个（或都不传，仅改设置）');
+        const workspace = input.workspace;
+        const old = this.runs.get(input.runId) ?? (await this.load(workspace, input.runId, input.owner));
+        if (old === undefined)
+            throw new Error(`找不到 run ${input.runId}；先用 list_workflow_runs 确认`);
+        const settingsOnly = input.script === undefined && input.path === undefined;
+        const limit = input.maxConcurrency === undefined ? undefined : resolveLimit(input.maxConcurrency, old.state.maxConcurrency);
+        const limitChanged = limit !== undefined && limit !== old.state.maxConcurrency;
+        const model = input.subagentModel === undefined ? undefined : resolveModel(input.subagentModel);
+        const modelChanged = input.subagentModel !== undefined && (model ?? '') !== (old.state.subagentModel ?? '');
+        // FR-322: only the concurrency cap, and the run is live → retune in place.
+        if (settingsOnly && input.maxConcurrency !== undefined && input.subagentModel === undefined && input.name === undefined && old.state.status === 'running') {
+            return await this.retune(old, limit ?? old.state.maxConcurrency);
+        }
+        const name = input.name ?? old.state.name;
+        let source;
+        let scriptPath;
+        if (input.script !== undefined) {
+            scriptPath = await writeDraft(workspace, name, input.script);
+            source = input.script;
+        }
+        else if (input.path !== undefined) {
+            const absolute = resolveInside(workspace, input.path);
+            scriptPath = toWorkspacePath(workspace, absolute);
+            source = await readFile(absolute, 'utf8');
+        }
+        else {
+            source = old.state.scriptText;
+            scriptPath = old.state.scriptPath;
+        }
+        // FR-320: identical bytes with no settings change is a rejected no-op.
+        if (input.path !== undefined && source === old.state.scriptText && !limitChanged && !modelChanged) {
+            return {
+                status: 'script_unchanged',
+                message: `script_unchanged：文件字节与 run ${old.state.runId} 已运行的脚本一致，且本次未改 max_concurrency/subagent_model。未停止任何运行，未创建任何运行。`,
+            };
+        }
+        const compiled = compileScript(source, { file: scriptPath });
+        if (!compiled.ok) {
+            return {
+                status: 'compile_failed',
+                diagnostics: compiled.diagnostics,
+                draftPath: scriptPath,
+                message: '编译失败：**未停止任何运行、未创建任何运行**。修响应指名的文件后以 path 重新提交。',
+            };
+        }
+        // Stop quietly: a superseded run is terminal and announces nothing (FR-323).
+        old.supersedeRequested = true;
+        if (old.state.status === 'running' && old.execution !== undefined) {
+            old.execution.abort.abort();
+            await old.execution.done;
+        }
+        else {
+            old.state.status = 'superseded';
+            old.state.finishedAt = new Date().toISOString();
+            await old.files.writeState(old.state);
+        }
+        const runId = newRunId();
+        const files = new RunFiles(workspace, runId);
+        await files.ensure();
+        await files.writeEffectiveScript(source);
+        const journal = files.journal();
+        const imported = journal.importFrom(old.journal, ['ask/result', 'world/result', 'files/result', 'git/result'], old.state.runId);
+        const maxConcurrency = limit ?? old.state.maxConcurrency;
+        const state = {
+            runId,
+            name,
+            status: 'running',
+            scriptPath,
+            startedAt: new Date().toISOString(),
+            resumedFrom: old.state.runId,
+            maxConcurrency,
+            args: old.state.args,
+            scriptText: source,
+            compiledJs: compiled.js,
+            schemas: compiled.schemas,
+            manifest: compiled.manifest,
+        };
+        const nextModel = input.subagentModel !== undefined ? model : old.state.subagentModel;
+        if (nextModel !== undefined && nextModel !== '')
+            state.subagentModel = nextModel;
+        const record = {
+            workspace,
+            files,
+            state,
+            journal,
+            owner: input.owner,
+            logs: [],
+            reports: [],
+            artifacts: [],
+            presets: new Map(),
+            pendingHoles: [],
+            agents: new Map(),
+            cacheHits: 0,
+            cacheMisses: 0,
+            concurrency: { value: maxConcurrency },
+        };
+        this.runs.set(runId, record);
+        await files.writeState(state);
+        void this.launch(record);
+        return {
+            status: 'amended',
+            runId,
+            superseded: old.state.runId,
+            name,
+            scriptPath,
+            imported,
+            message: `已修订并重启：取代 ${old.state.runId}（superseded，不再通知），新 run ${runId}。已导入 ${imported} 条可复用记录；完成会自动通知，无需轮询。`,
+        };
+    }
+    /** FR-322: change the cap of a live run without stopping or replaying it. */
+    async retune(record, limit) {
+        record.state.maxConcurrency = limit;
+        record.concurrency.value = limit;
+        await record.files.writeState(record.state);
+        record.journal.append('run/retune', undefined, { maxConcurrency: limit });
+        return {
+            status: 'retuned',
+            runId: record.state.runId,
+            maxConcurrency: limit,
+            message: `已原地调整并发上限为 ${limit}：同一 run、未打停、未重跑任何步骤。`,
+        };
+    }
     buildNotice(record) {
         const notice = {
             runId: record.state.runId,
@@ -545,6 +690,20 @@ function mergeManifest(base, next) {
         agents: next.agents.length > 0 ? next.agents : base.agents,
         models: next.models.length > 0 ? next.models : base.models,
     };
+}
+function resolveLimit(value, fallback) {
+    if (value === undefined)
+        return fallback;
+    // null removes the user's cap; the host's own subagent-tree limit stays.
+    if (value === null)
+        return 8;
+    return normalizeConcurrency(value);
+}
+function resolveModel(value) {
+    if (value === undefined || value === null)
+        return undefined;
+    const trimmed = value.trim();
+    return trimmed === '' ? undefined : trimmed;
 }
 function normalizeConcurrency(value) {
     if (value === undefined)

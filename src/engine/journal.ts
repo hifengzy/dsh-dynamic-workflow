@@ -51,10 +51,11 @@ export class Journal {
     this.used.clear()
   }
 
-  append(kind: JournalKind, key?: string, data?: unknown): JournalEvent {
+  append(kind: JournalKind, key?: string, data?: unknown, from?: string): JournalEvent {
     const event: JournalEvent = { seq: ++this.seq, at: new Date().toISOString(), kind }
     if (key !== undefined) event.key = key
     if (data !== undefined) event.data = data
+    if (from !== undefined) event.from = from
     this.events.push(event)
     try {
       appendFileSync(this.path, JSON.stringify(event) + '\n')
@@ -65,15 +66,34 @@ export class Journal {
     return event
   }
 
-  /** Take the first unused record with this kind and key, marking it used. */
-  take<T = unknown>(kind: JournalKind, key: string): { event: JournalEvent; data: T } | undefined {
+  /**
+   * Take the first unused record with this kind and key, marking it used.
+   * `excludeInherited` skips records imported from a predecessor run, which is
+   * how a revision's cache closes after its first live world write (FR-326).
+   */
+  take<T = unknown>(kind: JournalKind, key: string, options?: { excludeInherited?: boolean }): { event: JournalEvent; data: T } | undefined {
     for (const event of this.events) {
       if (event.kind !== kind || event.key !== key) continue
       if (this.used.has(event.seq)) continue
+      if (options?.excludeInherited === true && event.from !== undefined) continue
       this.used.add(event.seq)
       return { event, data: event.data as T }
     }
     return undefined
+  }
+
+  /**
+   * Copy replayable records from a predecessor run into this journal, tagged
+   * with its id. Only cacheable interactions are imported: model answers and
+   * world reads. Lifecycle, report and artifact records belong to their own run.
+   */
+  importFrom(source: Journal, kinds: readonly JournalKind[], fromRunId: string): number {
+    let imported = 0
+    for (const event of source.all([...kinds])) {
+      this.append(event.kind, event.key, event.data, fromRunId)
+      imported++
+    }
+    return imported
   }
 
   /** Records whose seq is above `seq`, in order; used to rebuild projections. */

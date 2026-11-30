@@ -72,10 +72,16 @@ export interface JournalEvent {
   /** Matching key; see the runtime for how each kind builds it. */
   key?: string
   data?: unknown
+  /**
+   * Run id this record was imported from by AmendWorkflow. Inherited records
+   * answer replay only while the revision's cache is still open (FR-326).
+   */
+  from?: string
 }
 
 export type JournalKind =
   | 'run/start'
+  | 'run/retune'
   | 'run/settle'
   | 'phase/enter'
   | 'log'

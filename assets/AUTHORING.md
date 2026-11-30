@@ -86,6 +86,7 @@ interface WorkflowReport {
 | --- | --- |
 | `load_workflow_authoring` | 加载本合约（未加载时其余创作工具拒绝执行） |
 | `create_workflow` | 提交脚本（`script` 或 `path`），编译 → 确认 → 后台运行 |
+| `amend_workflow` | 修订既有 run：打停前代 → 导入已完成工作 → 新 run id 重启；同名子代理按序字节一致的 ask 零成本重放 |
 | `confirm_workflow` | 对话式确认：批准或取消一个待确认的运行 |
 | `get_workflow_run` | 即时快照：状态、phase、日志、条目、产物、待填洞 |
 | `list_workflow_runs` | 本项目全部运行 |
@@ -93,7 +94,14 @@ interface WorkflowReport {
 | `resume_workflow_run` | 原样重放恢复一个 stopped 的 run |
 | `stop_workflow_run` | 停止运行 |
 
-**流程**：`/workflow` → 加载本合约 → 设计拓扑 → `create_workflow` → 编译诊断循环（编辑草稿 + `path` 重提）→ 确认窗 → 后台运行 → 运行中补洞／完成通知。
+**流程**：`/workflow` → 加载本合约 → 设计拓扑 → `create_workflow` → 编译诊断循环（编辑草稿 + `path` 重提）→ 确认窗 → 后台运行 → 运行中补洞／完成通知 → 需要改脚本时 `amend_workflow`。
+
+修订的缓存规则（决定了 amend 便宜还是贵）：
+- 键 = **同名子代理 + 按序字节一致的 ask 文本**；改动一条 ask 会让它及其下游重跑，未改的继续命中。
+- 阈值、轮数上限这类可调常量**放进控制流**（`if (score < PASS)`），不要插值进 ask 文本——插进去就会冲掉该 ask 的缓存。
+- 修订 run 里第一次**真实** `world.run`（或子代理写工作区）之后，导入的旧世界读与旧 ask 不再复用，转现场执行——它们描述的是已经不存在的世界。
+- `path` 提交且字节未变、又没改设置时会被拒为 `script_unchanged`：那是编辑没落盘。
+- 只改 `max_concurrency` 且 run 仍在跑时是**原地调参**：同一个 run，不打停、不重跑。
 
 ## §7 反模式
 

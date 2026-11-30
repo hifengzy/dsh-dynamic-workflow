@@ -221,6 +221,71 @@ export function registerWorkflowTools(
   }
 
   // -------------------------------------------------------------------------
+  // AmendWorkflow
+  // -------------------------------------------------------------------------
+  ctx.tools.register(
+    defineTool({
+      name: 'amend_workflow',
+      description:
+        'Revise an existing run (completed, errored, stopped, or still running) in one call: stop the predecessor, import its settled asks and world reads as a cache, and start the revised script under a new run id. Unchanged named-subagent asks replay for zero model tokens. Passing only run_id + max_concurrency on a live run retunes it in place without stopping or replaying. Identical path bytes with no settings change are rejected as script_unchanged.',
+      parameters: {
+        run_id: { type: 'string', required: true, description: 'Run to amend.' },
+        script: { type: 'string', description: 'Inline revised script; it becomes a new draft named in the result.' },
+        path: { type: 'string', description: 'Workspace-relative revised script, usually the run\'s draftPath edited in place. Exactly one of script or path.' },
+        name: { type: 'string', description: 'New label; inherited when omitted.' },
+        max_concurrency: { type: 'json', description: 'New cap on subagents in flight (integer), or null to remove the cap. Omitted inherits.' },
+        subagent_model: { type: 'json', description: 'New default subagent model ("provider/model" or bare id), or null to fall back to the session model. Omitted inherits.' },
+      },
+      output: { schema: TEXT_OUTPUT, render: renderText },
+      async execute(args, exec) {
+        const agent = requireAgent(exec)
+        gate(agent)
+        const workspace = await ensureWorkspace(ctx, agent, exec.signal)
+        const maxConcurrency = args.max_concurrency === undefined ? undefined : normalizeAmendLimit(args.max_concurrency)
+        const subagentModel = args.subagent_model === undefined ? undefined : normalizeAmendModel(args.subagent_model)
+        const result = await service.amend({
+          runId: args.run_id,
+          owner: agent,
+          workspace,
+          ...(args.script !== undefined ? { script: args.script } : {}),
+          ...(args.path !== undefined ? { path: args.path } : {}),
+          ...(args.name !== undefined ? { name: args.name } : {}),
+          ...(maxConcurrency !== undefined ? { maxConcurrency } : {}),
+          ...(subagentModel !== undefined ? { subagentModel } : {}),
+        })
+
+        if (result.status === 'compile_failed') {
+          return { ok: false, text: formatDiagnostics(result.diagnostics, result.draftPath, '编译失败：**未停止任何运行、未创建任何运行**。') }
+        }
+        if (result.status === 'script_unchanged') return { ok: false, text: result.message }
+        if (result.status === 'retuned') return { ok: true, text: result.message }
+
+        const job = startWorkflowJob(ctx, {
+          label: result.name,
+          ownerId: agent.id,
+          runId: result.runId,
+          waitForSettle: () => service.waitForSettle(result.runId),
+          onCancel: () => {
+            void service.stop({ runId: result.runId, reason: 'model' })
+          },
+          render: renderNotice,
+        })
+        return {
+          ok: true,
+          text: [
+            result.message,
+            `新 run id：${result.runId}${job.jobId !== undefined ? `（job ${job.jobId}）` : ''}`,
+            `脚本：${result.scriptPath}`,
+            `被取代：${result.superseded}（superseded，不发通知）`,
+            '完成会自动通知，无需轮询。',
+          ].join('\n'),
+        }
+      },
+      presentCall: (args) => ({ card: 'generic', title: 'Amend dynamic workflow', kind: 'other', rawInput: args.run_id }),
+    }),
+  )
+
+  // -------------------------------------------------------------------------
   // ConfirmWorkflow (chat gate)
   // -------------------------------------------------------------------------
   ctx.tools.register(
@@ -367,6 +432,19 @@ export function registerWorkflowTools(
       presentCall: (args) => ({ card: 'generic', title: 'Stop workflow run', kind: 'other', rawInput: args.run_id }),
     }),
   )
+}
+
+/** Amend takes `null` to clear a setting, so the wire value is validated here. */
+function normalizeAmendLimit(value: unknown): number | null {
+  if (value === null) return null
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) throw new Error('max_concurrency 必须是正整数，或 null 表示取消上限')
+  return value
+}
+
+function normalizeAmendModel(value: unknown): string | null {
+  if (value === null) return null
+  if (typeof value !== 'string') throw new Error('subagent_model 必须是字符串，或 null 表示回落到会话模型')
+  return value
 }
 
 /** Progress sinks re-exported for the Host adapter. */

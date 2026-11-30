@@ -231,7 +231,12 @@ export function startWorkflowJob(ctx, options) {
                     }
                 });
                 const done = options.waitForSettle().then((notice) => ({
-                    status: notice.status === 'errored' ? 'failed' : 'completed',
+                    // A superseded run was replaced by a revision; its job ends killed, not completed.
+                    status: notice.status === 'errored'
+                        ? 'failed'
+                        : notice.status === 'superseded'
+                            ? 'killed'
+                            : 'completed',
                     detail: notice.status,
                     result: options.render(notice),
                 }));
@@ -283,6 +288,8 @@ export function renderNotice(notice) {
         lines.push(`修法：编辑 ${notice.scriptPath} 修复后，再提交（amend 属第二版），或先看 get_workflow_run 快照。`);
     if (notice.status === 'stopped')
         lines.push('可用 resume_workflow_run 原样续跑。');
+    if (notice.status === 'superseded')
+        lines.push('该 run 已被 amend 取代，不再单独通知；请查看新 run。');
     lines.push('完成通知已送达，无需轮询。');
     return lines.join('\n').slice(0, 60_000);
 }

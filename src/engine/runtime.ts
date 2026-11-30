@@ -91,6 +91,8 @@ export interface ExecuteInput {
   signal: AbortSignal
   args: Record<string, unknown>
   maxConcurrency: number
+  /** Live cap shared with the service, so AmendWorkflow can retune a running run. */
+  concurrencyRef?: { value: number }
   onHoleWait(hole: PendingHole): void
 }
 
@@ -136,12 +138,14 @@ export async function executeScript(input: ExecuteInput): Promise<ExecuteOutcome
   }
 
   // Concurrency: a FIFO semaphore. Independence is the script's job; this only
-  // caps how many model sessions are in flight at once (FR-1.4).
+  // caps how many model sessions are in flight at once (FR-1.4). The cap is
+  // read live so a settings-only amend can retune without restarting the run.
   const limit = Math.max(1, Math.trunc(input.maxConcurrency))
+  const currentLimit = (): number => Math.max(1, Math.trunc(input.concurrencyRef?.value ?? limit))
   let active = 0
   const waiters: Array<() => void> = []
   const acquire = async (): Promise<void> => {
-    if (active < limit) {
+    if (active < currentLimit()) {
       active++
       return
     }
@@ -152,6 +156,11 @@ export async function executeScript(input: ExecuteInput): Promise<ExecuteOutcome
     active = Math.max(0, active - 1)
     waiters.shift()?.()
   }
+
+  // FR-326: imported records stop answering once this revision has touched the
+  // world for real. A hit on a recorded read or command does not close it.
+  let cacheOpen = true
+  const takeOptions = (): { excludeInherited: boolean } => ({ excludeInherited: !cacheOpen })
 
   const agents = new Map<string, AgentState>()
   const personas = new Map<AgentState, Persona>()
@@ -176,7 +185,7 @@ export async function executeScript(input: ExecuteInput): Promise<ExecuteOutcome
     const hash = createHash('sha256').update(text).digest('hex')
 
     if (key !== undefined) {
-      const cached = journal.take<{ hash: string; text: string; structured?: unknown }>('ask/result', key)
+      const cached = journal.take<{ hash: string; text: string; structured?: unknown }>('ask/result', key, takeOptions())
       if (cached !== undefined && cached.data.hash === hash) {
         if (cached.data.structured !== undefined) return Promise.resolve(structuredClone(cached.data.structured))
         return Promise.resolve(cached.data.text)
@@ -342,7 +351,7 @@ export async function executeScript(input: ExecuteInput): Promise<ExecuteOutcome
     guard()
     const args = Array.isArray(argsValue) ? argsValue.map((a) => String(a)) : []
     const key = nextKey(`world:${String(cmd)}\u0000${JSON.stringify(args)}\u0000${JSON.stringify(opts ?? null)}`)
-    const cached = journal.take<WorldRunResult>('world/result', key)
+    const cached = journal.take<WorldRunResult>('world/result', key, takeOptions())
     if (cached !== undefined) return { ...cached.data }
     const result = await world.execFile(String(cmd), args, {
       cwd: workspace,
@@ -351,13 +360,15 @@ export async function executeScript(input: ExecuteInput): Promise<ExecuteOutcome
       signal,
     })
     journal.append('world/result', key, result)
+    // A live command is the first write action a revision can perform.
+    cacheOpen = false
     return result
   }
 
   const filesFacade = {
     async glob(pattern: string): Promise<string[]> {
       const key = nextKey(`files.glob:${String(pattern)}`)
-      const cached = journal.take<string[]>('files/result', key)
+      const cached = journal.take<string[]>('files/result', key, takeOptions())
       if (cached !== undefined) return [...cached.data]
       const result = await world.listFiles(workspace, String(pattern))
       journal.append('files/result', key, result)
@@ -365,7 +376,7 @@ export async function executeScript(input: ExecuteInput): Promise<ExecuteOutcome
     },
     async read(path: string): Promise<string> {
       const key = nextKey(`files.read:${String(path)}`)
-      const cached = journal.take<string>('files/result', key)
+      const cached = journal.take<string>('files/result', key, takeOptions())
       if (cached !== undefined) return cached.data
       const result = await world.readWorkspaceFile(workspace, String(path))
       journal.append('files/result', key, result)
@@ -373,7 +384,7 @@ export async function executeScript(input: ExecuteInput): Promise<ExecuteOutcome
     },
     async grep(pattern: string, glob?: string): Promise<GrepMatch[]> {
       const key = nextKey(`files.grep:${String(pattern)}\u0000${glob ?? ''}`)
-      const cached = journal.take<GrepMatch[]>('files/result', key)
+      const cached = journal.take<GrepMatch[]>('files/result', key, takeOptions())
       if (cached !== undefined) return cached.data.map((m) => ({ ...m }))
       const result = await world.grepWorkspace(workspace, String(pattern), glob === undefined ? undefined : String(glob))
       journal.append('files/result', key, result)
@@ -384,7 +395,7 @@ export async function executeScript(input: ExecuteInput): Promise<ExecuteOutcome
   const gitFacade = {
     async changedFiles(base?: string): Promise<string[]> {
       const key = nextKey(`git.changedFiles:${base ?? ''}`)
-      const cached = journal.take<string[]>('git/result', key)
+      const cached = journal.take<string[]>('git/result', key, takeOptions())
       if (cached !== undefined) return [...cached.data]
       const result = await world.gitChangedFiles(workspace, base === undefined ? undefined : String(base))
       journal.append('git/result', key, result)
@@ -392,7 +403,7 @@ export async function executeScript(input: ExecuteInput): Promise<ExecuteOutcome
     },
     async diff(base?: string, path?: string): Promise<string> {
       const key = nextKey(`git.diff:${base ?? ''}\u0000${path ?? ''}`)
-      const cached = journal.take<string>('git/result', key)
+      const cached = journal.take<string>('git/result', key, takeOptions())
       if (cached !== undefined) return cached.data
       const result = await world.gitDiff(workspace, base === undefined ? undefined : String(base), path === undefined ? undefined : String(path))
       journal.append('git/result', key, result)
@@ -400,7 +411,7 @@ export async function executeScript(input: ExecuteInput): Promise<ExecuteOutcome
     },
     async status() {
       const key = nextKey('git.status')
-      const cached = journal.take<Awaited<ReturnType<typeof world.gitStatus>>>('git/result', key)
+      const cached = journal.take<Awaited<ReturnType<typeof world.gitStatus>>>('git/result', key, takeOptions())
       if (cached !== undefined) return { ...cached.data }
       const result = await world.gitStatus(workspace)
       journal.append('git/result', key, result)
@@ -408,7 +419,7 @@ export async function executeScript(input: ExecuteInput): Promise<ExecuteOutcome
     },
     async log(count?: number) {
       const key = nextKey(`git.log:${count ?? ''}`)
-      const cached = journal.take<Array<{ hash: string; subject: string; author: string; date: string }>>('git/result', key)
+      const cached = journal.take<Array<{ hash: string; subject: string; author: string; date: string }>>('git/result', key, takeOptions())
       if (cached !== undefined) return cached.data.map((c) => ({ ...c }))
       const result = await world.gitLog(workspace, count)
       journal.append('git/result', key, result)

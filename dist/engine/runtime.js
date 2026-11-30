@@ -51,12 +51,14 @@ export async function executeScript(input) {
         return `${base}#${n}`;
     };
     // Concurrency: a FIFO semaphore. Independence is the script's job; this only
-    // caps how many model sessions are in flight at once (FR-1.4).
+    // caps how many model sessions are in flight at once (FR-1.4). The cap is
+    // read live so a settings-only amend can retune without restarting the run.
     const limit = Math.max(1, Math.trunc(input.maxConcurrency));
+    const currentLimit = () => Math.max(1, Math.trunc(input.concurrencyRef?.value ?? limit));
     let active = 0;
     const waiters = [];
     const acquire = async () => {
-        if (active < limit) {
+        if (active < currentLimit()) {
             active++;
             return;
         }
@@ -67,6 +69,10 @@ export async function executeScript(input) {
         active = Math.max(0, active - 1);
         waiters.shift()?.();
     };
+    // FR-326: imported records stop answering once this revision has touched the
+    // world for real. A hit on a recorded read or command does not close it.
+    let cacheOpen = true;
+    const takeOptions = () => ({ excludeInherited: !cacheOpen });
     const agents = new Map();
     const personas = new Map();
     const guard = () => {
@@ -89,7 +95,7 @@ export async function executeScript(input) {
         const key = state.name !== undefined ? `${state.name}#${ordinal}` : undefined;
         const hash = createHash('sha256').update(text).digest('hex');
         if (key !== undefined) {
-            const cached = journal.take('ask/result', key);
+            const cached = journal.take('ask/result', key, takeOptions());
             if (cached !== undefined && cached.data.hash === hash) {
                 if (cached.data.structured !== undefined)
                     return Promise.resolve(structuredClone(cached.data.structured));
@@ -258,7 +264,7 @@ export async function executeScript(input) {
         guard();
         const args = Array.isArray(argsValue) ? argsValue.map((a) => String(a)) : [];
         const key = nextKey(`world:${String(cmd)}\u0000${JSON.stringify(args)}\u0000${JSON.stringify(opts ?? null)}`);
-        const cached = journal.take('world/result', key);
+        const cached = journal.take('world/result', key, takeOptions());
         if (cached !== undefined)
             return { ...cached.data };
         const result = await world.execFile(String(cmd), args, {
@@ -268,12 +274,14 @@ export async function executeScript(input) {
             signal,
         });
         journal.append('world/result', key, result);
+        // A live command is the first write action a revision can perform.
+        cacheOpen = false;
         return result;
     };
     const filesFacade = {
         async glob(pattern) {
             const key = nextKey(`files.glob:${String(pattern)}`);
-            const cached = journal.take('files/result', key);
+            const cached = journal.take('files/result', key, takeOptions());
             if (cached !== undefined)
                 return [...cached.data];
             const result = await world.listFiles(workspace, String(pattern));
@@ -282,7 +290,7 @@ export async function executeScript(input) {
         },
         async read(path) {
             const key = nextKey(`files.read:${String(path)}`);
-            const cached = journal.take('files/result', key);
+            const cached = journal.take('files/result', key, takeOptions());
             if (cached !== undefined)
                 return cached.data;
             const result = await world.readWorkspaceFile(workspace, String(path));
@@ -291,7 +299,7 @@ export async function executeScript(input) {
         },
         async grep(pattern, glob) {
             const key = nextKey(`files.grep:${String(pattern)}\u0000${glob ?? ''}`);
-            const cached = journal.take('files/result', key);
+            const cached = journal.take('files/result', key, takeOptions());
             if (cached !== undefined)
                 return cached.data.map((m) => ({ ...m }));
             const result = await world.grepWorkspace(workspace, String(pattern), glob === undefined ? undefined : String(glob));
@@ -302,7 +310,7 @@ export async function executeScript(input) {
     const gitFacade = {
         async changedFiles(base) {
             const key = nextKey(`git.changedFiles:${base ?? ''}`);
-            const cached = journal.take('git/result', key);
+            const cached = journal.take('git/result', key, takeOptions());
             if (cached !== undefined)
                 return [...cached.data];
             const result = await world.gitChangedFiles(workspace, base === undefined ? undefined : String(base));
@@ -311,7 +319,7 @@ export async function executeScript(input) {
         },
         async diff(base, path) {
             const key = nextKey(`git.diff:${base ?? ''}\u0000${path ?? ''}`);
-            const cached = journal.take('git/result', key);
+            const cached = journal.take('git/result', key, takeOptions());
             if (cached !== undefined)
                 return cached.data;
             const result = await world.gitDiff(workspace, base === undefined ? undefined : String(base), path === undefined ? undefined : String(path));
@@ -320,7 +328,7 @@ export async function executeScript(input) {
         },
         async status() {
             const key = nextKey('git.status');
-            const cached = journal.take('git/result', key);
+            const cached = journal.take('git/result', key, takeOptions());
             if (cached !== undefined)
                 return { ...cached.data };
             const result = await world.gitStatus(workspace);
@@ -329,7 +337,7 @@ export async function executeScript(input) {
         },
         async log(count) {
             const key = nextKey(`git.log:${count ?? ''}`);
-            const cached = journal.take('git/result', key);
+            const cached = journal.take('git/result', key, takeOptions());
             if (cached !== undefined)
                 return cached.data.map((c) => ({ ...c }));
             const result = await world.gitLog(workspace, count);
