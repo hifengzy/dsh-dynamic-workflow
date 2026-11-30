@@ -8,6 +8,7 @@
 
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { Config } from './config.js'
+import { setting } from './config.js'
 import type { Diagnostic, RunSnapshot } from './engine/types.js'
 import { WorkflowService } from './engine/service.js'
 import type { AgentLike, HarnessContext } from './harness.js'
@@ -93,7 +94,7 @@ export function registerWorkflowTools(
   authoring: AuthoringGate,
 ): void {
   const gate = (agent: AgentLike): void => {
-    if (!config.authoringGate) return
+    if (!setting(config.authoringGate, true)) return
     if (authoring.loaded(agent.id)) return
     throw new Error('作者合约未加载：先在本次会话调用 load_workflow_authoring，再使用创作工具（PRD FR-301）。')
   }
@@ -146,8 +147,12 @@ export function registerWorkflowTools(
           ...(args.script !== undefined ? { script: args.script } : {}),
           ...(args.path !== undefined ? { path: args.path } : {}),
           ...(args.args !== undefined ? { args: args.args as Record<string, unknown> } : {}),
-          ...(args.max_concurrency !== undefined ? { maxConcurrency: args.max_concurrency } : {}),
-          ...(args.subagent_model !== undefined ? { subagentModel: args.subagent_model } : {}),
+          maxConcurrency: args.max_concurrency ?? setting(config.maxConcurrency, 5),
+          ...(args.subagent_model !== undefined
+            ? { subagentModel: args.subagent_model }
+            : setting(config.subagentModel, '') !== ''
+              ? { subagentModel: setting(config.subagentModel, '') }
+              : {}),
         })
 
         if (prepared.status === 'compile_failed') {
@@ -157,10 +162,11 @@ export function registerWorkflowTools(
         const payload = prepared.payload
         const card = confirmationText(payload, 8000)
 
-        if (config.confirmation === 'auto') {
+        const confirmation = setting(config.confirmation, 'dialog')
+        if (confirmation === 'auto') {
           return await startApproved(payload.confirmationId, exec, true)
         }
-        if (config.confirmation === 'dialog') {
+        if (confirmation === 'dialog') {
           const decision = await askConfirmation(ctx, agent, exec.signal, {
             question: `批准运行「${payload.runName}」？${payload.manifest.phases.length} 个 phase、${payload.manifest.commands.length} 条命令。`,
             detail: card,

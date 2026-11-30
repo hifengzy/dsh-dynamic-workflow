@@ -17,7 +17,7 @@ Deterministic TypeScript orchestration over real subagent sessions, built as a D
 
 ## Settings
 
-The plugin exposes a `Config` schema: enable/disable the surface, the slash command name, the confirmation mode (`dialog` / `chat` / `auto`), maximum subagent concurrency, a default subagent model, settlement notifications, the authoring-contract gate, and draft retention.
+The row page on **Plugins** carries the settings, stored as live (volatile) Config fields: the slash command name (applies after the row restarts), the confirmation mode (`dialog` / `chat` / `auto`), maximum subagent concurrency, a default subagent model, settlement notifications, and the authoring-contract gate. Everything except the command name applies to the next call without a restart.
 
 ## Storage and limits
 

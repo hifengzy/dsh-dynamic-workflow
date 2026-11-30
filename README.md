@@ -34,9 +34,10 @@ under a running profile does not reload the JS already imported.
 
 ## Settings
 
-`Config` carries: `enabled`, `commandName`, `confirmation`
-(`dialog`/`chat`/`auto`), `maxConcurrency`, `subagentModel`, `notifyOnSettle`,
-`authoringGate`, `draftRetentionDays`.
+Settings live as volatile `Config` fields and are edited on the plugin row page:
+`commandName`, `confirmation` (`dialog`/`chat`/`auto`), `maxConcurrency`,
+`subagentModel`, `notifyOnSettle`, `authoringGate`. All but `commandName` apply to
+the next call without restarting the plugin.
 
 ## Layout
 

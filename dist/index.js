@@ -7,8 +7,9 @@
  * model never has to poll.
  */
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
+import { setting } from './config.js';
 import { WorkflowService } from './engine/service.js';
-import { askSubagent, notifyOwner, progressSinks, renderNotice } from './harness.js';
+import { askSubagent, notifyOwner, progressSinks, renderNotice, service as getService } from './harness.js';
 import { registerWorkflowTools } from './tools.js';
 export const name = 'dynamic-workflow';
 /** Services required for activation; optional ones are read through `ctx.get()`. */
@@ -32,6 +33,8 @@ function directive(request) {
 export function apply(ctx, config) {
     const harness = ctx;
     const loadedContracts = new Set();
+    // Live settings: these are volatile Config fields, so a saved change in the
+    // Plugins page applies to the next call without restarting the plugin.
     const adapter = {
         ask: (owner, request) => askSubagent(harness, owner, request, request.runId),
         notify: (owner, notice) => {
@@ -39,7 +42,7 @@ export function apply(ctx, config) {
             // duplicate it.
             if (progressSinks.has(notice.runId))
                 return;
-            if (!config.notifyOnSettle)
+            if (!setting(config.notifyOnSettle, true))
                 return;
             notifyOwner(owner, renderNotice(notice));
         },
@@ -49,13 +52,19 @@ export function apply(ctx, config) {
     };
     const service = new WorkflowService(adapter);
     harness.effect(() => () => service.dispose());
-    if (!config.enabled)
-        return;
+    // This plugin owns its settings page; do not let the Host generate a second one.
+    const settings = getService(harness, 'settings');
+    try {
+        settings?.configure({ auto: false }, harness.fiber);
+    }
+    catch {
+        // Older Hosts without the setting policy keep the auto behaviour.
+    }
     registerWorkflowTools(harness, config, service, {
         loaded: (agentId) => loadedContracts.has(agentId),
         mark: (agentId) => loadedContracts.add(agentId),
     });
-    const command = config.commandName.replace(/[^a-z0-9_-]/g, '') || 'workflow';
+    const command = setting(config.commandName, 'workflow').replace(/[^a-z0-9_-]/g, '') || 'workflow';
     harness.commands.register({
         name: command,
         description: '动态工作流 · Dynamic workflow — 用 TypeScript 脚本编排子代理：编译诊断、确认窗、后台运行与完成通知。描述需求即可开始。',

@@ -23,8 +23,7 @@ window.__ModuleLoader__.load({
     }
 
     const FIELDS = [
-      { key: 'enabled', kind: 'boolean', label: '启用整套能力', help: '关闭后 /workflow 斜杠命令与全部工作流工具都不再注册。' },
-      { key: 'commandName', kind: 'text', label: '斜杠命令名', help: '小写字母、数字、下划线或短横线；默认 workflow。' },
+      { key: 'commandName', kind: 'text', label: '斜杠命令名', help: '小写字母、数字、下划线或短横线；默认 workflow。重新启用插件后生效。' },
       {
         key: 'confirmation',
         kind: 'choice',
@@ -40,7 +39,6 @@ window.__ModuleLoader__.load({
       { key: 'subagentModel', kind: 'text', label: '默认子代理模型', help: 'provider/model 或裸模型 id；留空继承会话模型。' },
       { key: 'notifyOnSettle', kind: 'boolean', label: '落定通知', help: '运行结束时投递完成通知；后台 job 已通知时不重复。' },
       { key: 'authoringGate', kind: 'boolean', label: '作者合约门控', help: '未加载作者合约时拒绝创作工具（PRD FR-301）。' },
-      { key: 'draftRetentionDays', kind: 'number', min: 0, max: 365, label: '草稿保留天数', help: '0 表示永久保留。' },
     ]
 
     const styles = {

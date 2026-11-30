@@ -77,19 +77,12 @@
 - **理由**：NFR-510 禁止硬编码模型/provider。
 - **影响**：跨 provider 的模型选择在确认载荷中显式标注，由用户批准。
 
-## D12 设置项：`Config` schema + Client 设置面板
+## D12 设置项：Volatile Config 字段 + Client 行配置面板
 
-- **决策**：用 `schemastery` 声明 `Config`（8 个字段：`enabled`、`commandName`、`confirmation`、`maxConcurrency`、`subagentModel`、`notifyOnSettle`、`authoringGate`、`draftRetentionDays`），再由 Client 半在 `plugins.row.config`（key `dsh-plugin-dynamic-workflow#dynamic-workflow`）注册自绘设置面板，读宿主给的 `ConfigPageForm`，用 `mutate([{op:'set', path:[field], value}], revision)` 写回 profile 的 `cordis.patch.yml`。
-- **理由**：实测 `.volatile()` 会把字段值变成 schema 标记对象（`enabled: {}`），因此不能用于真实配置；DSH 也不存在通用 Config 表单渲染器（只有 volatile 字段会进设置投影）。要求 3 要的是「插件详情页里能改的设置项」，所以必须自带面板。写回路径复用宿主的 config form（带 revision CAS），不自行改写用户在 profile 里的 patch。
-- **影响**：Config 变更是 profile 级、保存后插件重启生效；面板不可用（宿主未提供 form）时给出说明并保留 `cordis.patch.yml` 手改路径。
-- **替代方案**：用 `.volatile()` 字段换取自动投影——会把配置值破坏成标记对象，放弃。
-
-## D13 MVP 范围（第一版必须可用）
-
-- **新增工具**：`LoadWorkflowAuthoring`、`CreateWorkflow`、`ConfirmWorkflow`、`GetWorkflowRun`、`ListWorkflowRuns`、`FillWorkflowHole`、`ResumeWorkflowRun`、`StopWorkflowRun`。
-- **引擎能力**：脚本编译与诊断、草稿落盘、确认载荷（phase 图/命令集/全文）、后台运行与通知、facade 全集（`agent`/`ask`/`phase`/`hole`/`world.run`/`files`/`git`/`channel`/`future`/`report`/`artifact.file`/`artifact.markdown`/`log`/`run`/`args`、PRESET 声明接受但仅存规格）、journal 与重放、`FillWorkflowHole`、`ResumeWorkflowRun`、停止。
-- **明确不含（第二版）**：`AmendWorkflow` 与修订缓存、`EvalWorkflowSnippet`、`SaveWorkflow`/`ListSavedWorkflows`、运行面板 Client UI、preset 仪表盘可视化、跨会话 amend 确认窗规则全量、进程级沙箱。
-- **理由**：这些能力是 M1/M2；MVP 要保证「安装 → 开启 → `/workflow` → 编译 → 确认 → 真实子代理运行 → 完成通知」闭环可实机演示。
+- **决策**：6 个设置项（`commandName`、`confirmation`、`maxConcurrency`、`subagentModel`、`notifyOnSettle`、`authoringGate`）全部声明为 schemastery 的 `.volatile()` 字段；Host 侧一律经 `config.<field>.get()` 读取（每次使用时读，改完立即生效，`commandName` 例外，需重新启用插件）；Client 半在 `plugins.row.config`（key `dsh-plugin-dynamic-workflow#dynamic-workflow`）注册自绘面板，读宿主给的 `ConfigPageForm`，用 `mutate([{op:'set', path:[field], value}], revision)` 写回。
+- **理由**：这是 DSH 原生的「插件设置页」机制——`dsh-settings` 只为**含 volatile 字段**的条目建立设置命名空间，`formFor(rowId)` 才能拿到表单；面板的行入口（chevron）来自 `plugins.row.config` 插槽键。代价是这些字段从普通 `config` 移出，值以 `Volatile<T>` 包装器形式存在（`.get()` 读当前值），因此必须逐次读取而不是在 `apply` 时冻结。
+- **影响**：设置改完立即生效（`commandName` 需重载）；「启用/停用插件」仍由插件管理页的行开关负责，不再重复做一个 `enabled` 设置项。
+- **替代方案**：普通（非 volatile）Config 字段——插件能读到，但宿主不会为它建设置命名空间，插件详情页无法编辑，放弃。
 
 ## D13b 宿主集成：注入声明与可选服务
 

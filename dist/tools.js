@@ -6,6 +6,7 @@
  * of starting a run (UI-301/FR-309).
  */
 import { defineTool } from '@deepseek-ai/dsh-tools';
+import { setting } from './config.js';
 import { askConfirmation, authoringText, ensureWorkspace, renderNotice, startWorkflowJob } from './harness.js';
 const TEXT_OUTPUT = {
     type: 'object',
@@ -60,7 +61,7 @@ function requireAgent(exec) {
 }
 export function registerWorkflowTools(ctx, config, service, authoring) {
     const gate = (agent) => {
-        if (!config.authoringGate)
+        if (!setting(config.authoringGate, true))
             return;
         if (authoring.loaded(agent.id))
             return;
@@ -108,18 +109,23 @@ export function registerWorkflowTools(ctx, config, service, authoring) {
                 ...(args.script !== undefined ? { script: args.script } : {}),
                 ...(args.path !== undefined ? { path: args.path } : {}),
                 ...(args.args !== undefined ? { args: args.args } : {}),
-                ...(args.max_concurrency !== undefined ? { maxConcurrency: args.max_concurrency } : {}),
-                ...(args.subagent_model !== undefined ? { subagentModel: args.subagent_model } : {}),
+                maxConcurrency: args.max_concurrency ?? setting(config.maxConcurrency, 5),
+                ...(args.subagent_model !== undefined
+                    ? { subagentModel: args.subagent_model }
+                    : setting(config.subagentModel, '') !== ''
+                        ? { subagentModel: setting(config.subagentModel, '') }
+                        : {}),
             });
             if (prepared.status === 'compile_failed') {
                 return { ok: false, text: formatDiagnostics(prepared.diagnostics, prepared.draftPath) };
             }
             const payload = prepared.payload;
             const card = confirmationText(payload, 8000);
-            if (config.confirmation === 'auto') {
+            const confirmation = setting(config.confirmation, 'dialog');
+            if (confirmation === 'auto') {
                 return await startApproved(payload.confirmationId, exec, true);
             }
-            if (config.confirmation === 'dialog') {
+            if (confirmation === 'dialog') {
                 const decision = await askConfirmation(ctx, agent, exec.signal, {
                     question: `批准运行「${payload.runName}」？${payload.manifest.phases.length} 个 phase、${payload.manifest.commands.length} 条命令。`,
                     detail: card,

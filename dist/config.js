@@ -1,29 +1,32 @@
 import z from '@deepseek-ai/schemastery';
 /**
- * Settings for this plugin. Every field is an ordinary layer config value, so a
- * profile patch row or a settings form can set it and `apply` sees the result.
+ * Settings shown for this plugin on its row page. Every field is volatile, so
+ * the row page can edit it and reads stay live; `commandName` is only consumed
+ * when the plugin starts, so it takes effect after the row is re-enabled.
  */
 export const Config = z.object({
-    enabled: z.boolean().default(true).description('Register the /workflow command and the workflow tools.'),
-    commandName: z.string().default('workflow').description('Slash command name (lowercase letters, digits, _ or -).'),
+    commandName: z.string().default('workflow').description('Slash command name (lowercase letters, digits, _ or -). Applies after the plugin restarts.').volatile(),
     confirmation: z
         .union([z.const('dialog'), z.const('chat'), z.const('auto')])
         .default('dialog')
-        .description('dialog: ask in a question card when the host offers one; chat: return a pending confirmation for the agent to ask; auto: start immediately (debugging only).'),
-    maxConcurrency: z.number().min(1).max(8).default(5).description('Maximum number of subagent sessions in flight at once.'),
-    subagentModel: z.string().default('').description('Default subagent model ("provider/model" or a bare id); empty inherits the session model.'),
-    notifyOnSettle: z.boolean().default(true).description('Announce a settled run through the job completion notice.'),
-    authoringGate: z
-        .boolean()
-        .default(true)
-        .description('Refuse the authoring tools until load_workflow_authoring ran in this session.'),
-    draftRetentionDays: z.number().min(0).max(365).default(14).description('Drafts and run records older than this are pruned on start (0 keeps everything).'),
+        .description('dialog: ask in a question card when the host offers one; chat: return a pending confirmation for the agent to ask; auto: start immediately (debugging only).')
+        .volatile(),
+    maxConcurrency: z.number().min(1).max(8).default(5).description('Maximum number of subagent sessions in flight at once.').volatile(),
+    subagentModel: z.string().default('').description('Default subagent model ("provider/model" or a bare id); empty inherits the session model.').volatile(),
+    notifyOnSettle: z.boolean().default(true).description('Announce a settled run through the job completion notice.').volatile(),
+    authoringGate: z.boolean().default(true).description('Refuse the authoring tools until load_workflow_authoring ran in this session.').volatile(),
 });
+/** Read a live setting, falling back to a default if the wrapper is missing. */
+export function setting(value, fallback) {
+    if (value === undefined)
+        return fallback;
+    if (typeof value === 'object' && value !== null && typeof value.get === 'function') {
+        return value.get();
+    }
+    return value;
+}
 export const DEFAULTS = {
     workspaceRoot: '.dsh-workflows',
     runIdPrefix: 'dwfrun-',
     maxConcurrrencyCeiling: 8,
 };
-// Schemastery's Schema<Config> is structurally stricter than the inferred shape;
-// the cast keeps one source for the settings while `apply` sees the plain shape.
-export const ConfigSchema = Config;

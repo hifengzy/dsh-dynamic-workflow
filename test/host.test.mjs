@@ -61,16 +61,25 @@ function fakeContext(workspace) {
   return { ctx, tools, commands, activated, services }
 }
 
-const CONFIG = {
-  enabled: true,
-  commandName: 'workflow',
-  confirmation: 'chat',
-  maxConcurrency: 2,
-  subagentModel: '',
-  notifyOnSettle: false,
-  authoringGate: true,
-  draftRetentionDays: 14,
+/**
+ * A Config whose fields behave like DSH's volatile settings: each one is a live
+ * wrapper over a mutable value, so a test can change a setting after apply().
+ */
+function makeConfig(initial = {}) {
+  const values = {
+    commandName: 'workflow',
+    confirmation: 'chat',
+    maxConcurrency: 2,
+    subagentModel: '',
+    notifyOnSettle: false,
+    authoringGate: true,
+    ...initial,
+  }
+  const config = Object.fromEntries(Object.keys(values).map((key) => [key, { get: () => values[key] }]))
+  return { config, values }
 }
+
+const { config: CONFIG } = makeConfig()
 
 const AGENT = {
   id: 'agent-1',
@@ -193,12 +202,33 @@ test('the slash command queues an authoring directive for the agent', async () =
   assert.match(text, /create_workflow/)
 })
 
-test('settings toggle disables the whole surface', () => {
-  const workspace = mkdtempSync(join(tmpdir(), 'dwf-host-off-'))
+test('a settings change applies without restarting the plugin', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-host-live-'))
   const { ctx, tools, commands } = fakeContext(workspace)
-  apply(ctx, { ...CONFIG, enabled: false })
-  assert.equal(tools.size, 0)
-  assert.equal(commands.length, 0)
+  const { config, values } = makeConfig()
+  apply(ctx, config)
+  assert.equal(commands.length, 1)
+
+  // The authoring gate is on: create_workflow refuses before the contract loads.
+  await assert.rejects(() => tools.get('create_workflow').execute({ script: 'return 1;' }, EXEC), /作者合约未加载/)
+
+  // Turning the gate off through the live setting opens the tool immediately.
+  values.authoringGate = false
+  const prepared = await tools.get('create_workflow').execute(
+    { script: 'phase("一次");\nreturn { ok: true };', name: '关闭门控' },
+    EXEC,
+  )
+  assert.equal(prepared.ok, true, prepared.text)
+  assert.match(prepared.text, /待确认/)
+
+  // The confirmation mode is read per call as well.
+  values.confirmation = 'auto'
+  const prepared2 = await tools.get('create_workflow').execute(
+    { script: 'phase("一次");\nreturn { ok: true };', name: '自动确认' },
+    EXEC,
+  )
+  assert.equal(prepared2.ok, true, prepared2.text)
+  assert.match(prepared2.text, /已在后台启动/)
 })
 
 test('fill_workflow_hole grows the script, keeps the run id and replays settled asks', async () => {

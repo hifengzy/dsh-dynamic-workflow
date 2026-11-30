@@ -10,10 +10,11 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { Config as ConfigShape } from './config.js'
+import { setting } from './config.js'
 import { WorkflowService } from './engine/service.js'
 import type { HostAdapter } from './engine/service.js'
 import type { AgentLike, HarnessContext } from './harness.js'
-import { askSubagent, notifyOwner, progressSinks, renderNotice } from './harness.js'
+import { askSubagent, notifyOwner, progressSinks, renderNotice, service as getService } from './harness.js'
 import { registerWorkflowTools } from './tools.js'
 
 export const name = 'dynamic-workflow'
@@ -49,13 +50,15 @@ export function apply(ctx: Context, config: ConfigShape): void {
   const harness = ctx as unknown as HarnessContext
   const loadedContracts = new Set<string>()
 
+  // Live settings: these are volatile Config fields, so a saved change in the
+  // Plugins page applies to the next call without restarting the plugin.
   const adapter: HostAdapter = {
     ask: (owner, request) => askSubagent(harness, owner as AgentLike, request, request.runId),
     notify: (owner, notice) => {
       // A background job already announces settlement; a direct follow-up would
       // duplicate it.
       if (progressSinks.has(notice.runId)) return
-      if (!config.notifyOnSettle) return
+      if (!setting(config.notifyOnSettle, true)) return
       notifyOwner(owner as AgentLike, renderNotice(notice))
     },
     progress: (runId, kind, text) => {
@@ -66,14 +69,20 @@ export function apply(ctx: Context, config: ConfigShape): void {
   const service = new WorkflowService(adapter)
   harness.effect(() => () => service.dispose())
 
-  if (!config.enabled) return
+  // This plugin owns its settings page; do not let the Host generate a second one.
+  const settings = getService<{ configure(policy: { auto: boolean }, fiber?: unknown): void }>(harness, 'settings')
+  try {
+    settings?.configure({ auto: false }, (harness as unknown as { fiber?: unknown }).fiber)
+  } catch {
+    // Older Hosts without the setting policy keep the auto behaviour.
+  }
 
   registerWorkflowTools(harness, config, service, {
     loaded: (agentId) => loadedContracts.has(agentId),
     mark: (agentId) => loadedContracts.add(agentId),
   })
 
-  const command = config.commandName.replace(/[^a-z0-9_-]/g, '') || 'workflow'
+  const command = setting(config.commandName, 'workflow').replace(/[^a-z0-9_-]/g, '') || 'workflow'
   harness.commands.register({
     name: command,
     description:

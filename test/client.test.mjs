@@ -89,5 +89,5 @@ test('the panel renders fields from the form snapshot and mutates on save', () =
   // The root element holds one row per field plus the footer.
   assert.equal(tree.type, 'div')
   const rows = tree.children.flatMap((child) => (Array.isArray(child) ? child : [child])).filter((child) => child !== null)
-  assert.ok(rows.length >= 9, `expected 8 field rows and a footer, got ${rows.length}`)
+  assert.ok(rows.length >= 7, `expected 6 field rows and a footer, got ${rows.length}`)
 })
