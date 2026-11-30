@@ -77,11 +77,12 @@
 - **理由**：NFR-510 禁止硬编码模型/provider。
 - **影响**：跨 provider 的模型选择在确认载荷中显式标注，由用户批准。
 
-## D12 设置项：`Config` schema 优先，Client 面板兜底
+## D12 设置项：`Config` schema + Client 设置面板
 
-- **决策**：用 `schemastery` 声明 `Config`（开关 + 数值 + 枚举），字段即设置项：`enabled`、`commandName`、`confirmation`（`chat`/`auto`）、`maxConcurrency`、`subagentModel`、`notifyOnSettle`、`draftRetentionDays`、`artifactMaxMiB`。若插件详情页不自动渲染 Config，则在第二版补 Client 设置面板；首版保证这些项可经 `cordis.patch.yml` 与设置页（若宿主支持）调整。
-- **理由**：要求 3 要求「插件详情页可构建设置项或开关」；Config 是 DSH 原生、可持久化、可被插件管理页读取的机制。
-- **影响**：Config 变更是 profile 级（所有会话生效），与 DSH 插件语义一致。
+- **决策**：用 `schemastery` 声明 `Config`（8 个字段：`enabled`、`commandName`、`confirmation`、`maxConcurrency`、`subagentModel`、`notifyOnSettle`、`authoringGate`、`draftRetentionDays`），再由 Client 半在 `plugins.row.config`（key `dsh-plugin-dynamic-workflow#dynamic-workflow`）注册自绘设置面板，读宿主给的 `ConfigPageForm`，用 `mutate([{op:'set', path:[field], value}], revision)` 写回 profile 的 `cordis.patch.yml`。
+- **理由**：实测 `.volatile()` 会把字段值变成 schema 标记对象（`enabled: {}`），因此不能用于真实配置；DSH 也不存在通用 Config 表单渲染器（只有 volatile 字段会进设置投影）。要求 3 要的是「插件详情页里能改的设置项」，所以必须自带面板。写回路径复用宿主的 config form（带 revision CAS），不自行改写用户在 profile 里的 patch。
+- **影响**：Config 变更是 profile 级、保存后插件重启生效；面板不可用（宿主未提供 form）时给出说明并保留 `cordis.patch.yml` 手改路径。
+- **替代方案**：用 `.volatile()` 字段换取自动投影——会把配置值破坏成标记对象，放弃。
 
 ## D13 MVP 范围（第一版必须可用）
 
@@ -89,6 +90,12 @@
 - **引擎能力**：脚本编译与诊断、草稿落盘、确认载荷（phase 图/命令集/全文）、后台运行与通知、facade 全集（`agent`/`ask`/`phase`/`hole`/`world.run`/`files`/`git`/`channel`/`future`/`report`/`artifact.file`/`artifact.markdown`/`log`/`run`/`args`、PRESET 声明接受但仅存规格）、journal 与重放、`FillWorkflowHole`、`ResumeWorkflowRun`、停止。
 - **明确不含（第二版）**：`AmendWorkflow` 与修订缓存、`EvalWorkflowSnippet`、`SaveWorkflow`/`ListSavedWorkflows`、运行面板 Client UI、preset 仪表盘可视化、跨会话 amend 确认窗规则全量、进程级沙箱。
 - **理由**：这些能力是 M1/M2；MVP 要保证「安装 → 开启 → `/workflow` → 编译 → 确认 → 真实子代理运行 → 完成通知」闭环可实机演示。
+
+## D13b 宿主集成：注入声明与可选服务
+
+- **决策**：`inject` 声明 `tools`、`commands`、`workingDirectory`、`subagents` 四个必需服务；`jobs`、`userQuestions`、`agents` 等可选能力一律经 `ctx.get(name)` 读取（返回 `undefined` 而不抛错）。
+- **理由**：Cordis 在插件读取**未注入**服务时直接抛错，连 `ctx.foo !== undefined` 的守卫也会抛——这是实机冒烟第一轮的真实故障（`cannot get property "workingDirectory" without inject`）。可选能力缺失时应降级（对话式确认、follow-up 通知），不应让插件整体不可用。
+- **影响**：缺少 `subagents` 或 `workingDirectory` 的 profile 不会激活本插件（能力上本来也无法运行）；缺少 `jobs` 时退化为直接 follow-up 通知，缺少 `userQuestions` 时退化为 `confirm_workflow` 对话确认。
 
 ## D14 启停语义：卸载式清理，数据保留
 
