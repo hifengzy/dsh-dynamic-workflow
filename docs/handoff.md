@@ -16,6 +16,8 @@
   1. **第一轮失败**：`cannot get property "workingDirectory" without inject` —— Cordis 读取未注入服务时直接抛错，连 `!== undefined` 守卫也会抛。已修：`inject` 声明 `tools/commands/workingDirectory/subagents`，可选服务一律走 `ctx.get()`；测试的假 ctx 改为 Proxy 模拟同一守卫。
   2. **第二轮通过**：合约加载 → `create_workflow` 返回待确认（含 confirmation_id）→ `confirm_workflow` 启动后台 job → `get_workflow_run` 为 `completed`（1 条 report、return 正确）→ `list_workflow_runs` 可见 → job 完成通知自动送达。
   3. **第三轮通过（含真实子代理）**：2 个 phase、`ask<Verdict>` 真实调用模型并返回 `{"verdict":"ok"}`，`agents` 显示评审员、耗时 20–30 秒；再次读取状态稳定。
+  4. **第四轮**：确认载荷复核，发现 `artifact.markdown` 的 `primary` 未被识别（content 类 artifact 的 options 在第三个实参），已修并补测试。
+  5. **第五轮**：复核通过——`artifact：board1(board), report(markdown, primary)`，preset 不再默认 primary。
 - 修复后再补两处：`return` 值写入 journal 的 settle 事件（跨进程快照可读回）；preset 不再默认 `primary`，且仪表盘声明进入快照与通知。
 - 已知限制：DSH 对已安装包热替换需要重新加载模块代次；本地开发改 `dist/` 后需在插件管理里关/开该行（或 remove + install）才能生效。
 - 尚未验证：插件详情页设置面板的视觉呈现（需人工在 Plugins 页确认「配置」入口与 8 个字段）；CLI/headless 宿主（无 `userQuestions`/`jobs` 时的退回路径）。
