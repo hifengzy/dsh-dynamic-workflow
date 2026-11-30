@@ -58,6 +58,26 @@ function confirmationText(payload, scriptCap) {
         script,
     ].join('\n');
 }
+/**
+ * A `type: 'json'` parameter has no wire type, so a caller may send the value
+ * itself or the same value JSON-encoded. Accept both instead of guessing.
+ */
+function jsonParam(value) {
+    if (value === undefined)
+        return undefined;
+    if (typeof value === 'string') {
+        const trimmed = value.trim();
+        if (trimmed === '')
+            return undefined;
+        try {
+            return JSON.parse(trimmed);
+        }
+        catch {
+            throw new Error('该参数需要 JSON（对象、数组或标量）；收到的是无法解析的字符串');
+        }
+    }
+    return value;
+}
 function requireAgent(exec) {
     const agent = exec.agent;
     if (agent === undefined)
@@ -109,7 +129,7 @@ export function registerWorkflowTools(ctx, config, service, escalations, authori
             gate(agent);
             const workspace = await ensureWorkspace(ctx, agent, exec.signal);
             // Source selection: inline script, a file, or a saved workflow by name.
-            const savedSpec = args.saved;
+            const savedSpec = jsonParam(args.saved);
             const sources = [args.script !== undefined, args.path !== undefined, savedSpec !== undefined].filter(Boolean).length;
             if (sources !== 1)
                 throw new Error('script、path、saved 必须恰好传一个');
@@ -125,7 +145,7 @@ export function registerWorkflowTools(ctx, config, service, escalations, authori
                     const available = (await listSaved(workspace)).map((entry) => entry.meta.name);
                     throw new Error(`找不到已保存工作流「${savedSpec.name}」${available.length > 0 ? `；可用：${available.join(', ')}` : '；先用 list_saved_workflows 看看有没有'}`);
                 }
-                const providedArgs = savedSpec.args === undefined ? undefined : savedSpec.args;
+                const providedArgs = savedSpec.args === undefined ? undefined : jsonParam(savedSpec.args);
                 if (providedArgs !== undefined && typeof providedArgs !== 'object')
                     throw new Error('saved.args 必须是对象');
                 const validated = validateArgs(saved.meta, providedArgs);
@@ -240,8 +260,10 @@ export function registerWorkflowTools(ctx, config, service, escalations, authori
             const agent = requireAgent(exec);
             gate(agent);
             const workspace = await ensureWorkspace(ctx, agent, exec.signal);
-            const maxConcurrency = args.max_concurrency === undefined ? undefined : normalizeAmendLimit(args.max_concurrency);
-            const subagentModel = args.subagent_model === undefined ? undefined : normalizeAmendModel(args.subagent_model);
+            const rawLimit = jsonParam(args.max_concurrency);
+            const rawModel = jsonParam(args.subagent_model);
+            const maxConcurrency = args.max_concurrency === undefined ? undefined : normalizeAmendLimit(rawLimit);
+            const subagentModel = args.subagent_model === undefined ? undefined : normalizeAmendModel(rawModel);
             const result = await service.amend({
                 runId: args.run_id,
                 owner: agent,
@@ -417,12 +439,15 @@ export function registerWorkflowTools(ctx, config, service, escalations, authori
             if (!compiled.ok) {
                 return { ok: false, text: formatDiagnostics(compiled.diagnostics, file, '编译失败，**未写入任何文件**。') };
             }
+            const declaredArgs = jsonParam(args.args);
+            if (declaredArgs !== undefined && !Array.isArray(declaredArgs))
+                throw new Error('args 必须是声明数组：[{ name, type, description?, required?, default? }]');
             const metaInput = normalizeMeta({
                 name: args.name,
                 description: args.description,
                 ...(args.when_to_use !== undefined ? { whenToUse: args.when_to_use } : {}),
                 scope,
-                ...(args.args !== undefined ? { args: args.args } : {}),
+                ...(declaredArgs !== undefined ? { args: declaredArgs } : {}),
             }, args.name, scope);
             const meta = { ...metaInput, scope, args: metaInput.args };
             const path = savedWorkflowPath(workspace, scope, args.name);

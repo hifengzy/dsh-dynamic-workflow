@@ -12,7 +12,7 @@
 
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 
 export type SavedScope = 'project' | 'global'
@@ -119,7 +119,7 @@ export async function readSaved(path: string, fallbackScope: SavedScope): Promis
     return undefined
   }
   const split = splitMetadata(text)
-  const name = path.split('/').pop()?.replace(/\.dwf\.ts$/, '') ?? 'workflow'
+  const name = basename(path).replace(/\.dwf\.ts$/, '')
   const meta = normalizeMeta(split?.meta ?? {}, name, fallbackScope)
   const scope = split?.meta.scope === 'project' || split?.meta.scope === 'global' ? (split.meta.scope as SavedScope) : fallbackScope
   return { meta: { ...meta, scope }, script: split?.script ?? text, path, scope }
@@ -216,6 +216,6 @@ export function stripMetadata(text: string): string {
 }
 
 export async function writeSaved(path: string, text: string): Promise<void> {
-  await mkdir(path.slice(0, path.lastIndexOf('/')), { recursive: true })
+  await mkdir(dirname(path), { recursive: true })
   await writeFile(path, text, 'utf8')
 }

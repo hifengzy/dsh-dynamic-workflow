@@ -862,3 +862,41 @@ test('save_workflow compiles first and writes nothing on diagnostics', async () 
   const { existsSync } = await import('node:fs')
   assert.equal(existsSync(join(workspace, 'workflows', 'broken.dwf.ts')), false)
 })
+
+test('json parameters may arrive already JSON-encoded', async () => {
+  process.env.DSH_WORKFLOW_HOME = mkdtempSync(join(tmpdir(), 'dwf-home-json-'))
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-saved-json-'))
+  const { ctx, tools } = fakeContext(workspace)
+  const { agent } = makeAgent()
+  const exec = { agent, signal: new AbortController().signal }
+  apply(ctx, CONFIG)
+  await loadContract(tools, exec)
+
+  const saved = await tools.get('save_workflow').execute(
+    {
+      name: 'encoded',
+      description: '参数以 JSON 字符串传入。',
+      scope: 'project',
+      args: JSON.stringify([{ name: 'who', type: 'string', required: true }]),
+      script: 'return { who: String(args.who) };',
+    },
+    exec,
+  )
+  assert.equal(saved.ok, true, saved.text)
+  const { readFileSync } = await import('node:fs')
+  const text = readFileSync(join(workspace, 'workflows', 'encoded.dwf.ts'), 'utf8')
+  assert.match(text, /args:/)
+  assert.match(text, /name: who/)
+
+  const prepared = await tools.get('create_workflow').execute(
+    { saved: JSON.stringify({ name: 'encoded', args: { who: '编码' } }) },
+    exec,
+  )
+  assert.equal(prepared.ok, true, prepared.text)
+  const payload = JSON.parse(prepared.data)
+  const approved = await tools.get('confirm_workflow').execute({ confirmation_id: payload.confirmationId, approve: true }, exec)
+  const runId = /run id：(\S+)/.exec(approved.text)?.[1]
+  const snapshot = await waitFor(tools, runId, exec)
+  assert.equal(snapshot.status, 'completed', snapshot.error)
+  assert.deepEqual(snapshot.result, { who: '编码' })
+})
