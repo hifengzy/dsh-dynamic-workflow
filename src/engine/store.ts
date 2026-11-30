@@ -117,7 +117,7 @@ export class RunFiles {
     await writeFile(join(this.dir, 'script.dwf.ts'), source, 'utf8')
   }
 
-  async publishFile(workspace: string, id: string, version: number, workspacePath: string): Promise<{ bytes: number; path: string }> {
+  async publishFile(workspace: string, id: string, version: number, workspacePath: string): Promise<{ bytes: number; path: string; artifactPath: string }> {
     const source = resolveInside(workspace, workspacePath)
     const info = await stat(source)
     if (!info.isFile()) throw new Error(`artifact 源不是文件：${workspacePath}`)
@@ -126,17 +126,18 @@ export class RunFiles {
     await mkdir(versionDir, { recursive: true })
     const target = join(versionDir, basename(source))
     await copyFile(source, target)
-    return { bytes: info.size, path: workspacePath }
+    return { bytes: info.size, path: workspacePath, artifactPath: `${ROOT_DIR}/runs/${this.runId}/artifacts/${id}/v${version}/${basename(source)}` }
   }
 
-  async publishMarkdown(id: string, version: number, content: string): Promise<{ bytes: number; path: string }> {
+  async publishMarkdown(id: string, version: number, content: string): Promise<{ bytes: number; path: string; artifactPath: string }> {
     const bytes = Buffer.byteLength(content, 'utf8')
     if (bytes > ARTIFACT_MARKDOWN_CAP) throw new Error(`markdown 超过 256 KB 上限（${bytes} 字节）`)
     const versionDir = join(this.dir, 'artifacts', id, `v${version}`)
     await mkdir(versionDir, { recursive: true })
     const target = join(versionDir, 'content.md')
     await writeFile(target, content, 'utf8')
-    return { bytes, path: `${ROOT_DIR}/runs/${this.runId}/artifacts/${id}/v${version}/content.md` }
+    const artifactPath = `${ROOT_DIR}/runs/${this.runId}/artifacts/${id}/v${version}/content.md`
+    return { bytes, path: artifactPath, artifactPath }
   }
 }
 

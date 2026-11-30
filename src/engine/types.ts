@@ -100,6 +100,8 @@ export type JournalKind =
 
 /** Serialised artifact description in the completion payload. */
 export interface ArtifactSummary {
+  /** Workspace-relative path of the stored copy (openable after the run). */
+  artifactPath?: string
   id: string
   kind: ArtifactDecl['kind']
   version: number

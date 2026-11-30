@@ -31,7 +31,8 @@
 ## 运行面板（已实机验收）
 
 - 位置：输入框下方状态行最左侧，空闲显示 `● 动态工作流 · 待运行`，运行中显示 `● 动态工作流 · <phase>`，可点开浮层；浮层含 phase 时间线、子代理、artifact（复制路径）、仪表盘（metrics/table/board/chart）、条目与 log，运行中有「停止」。
-- 关键坑：客户端 `ctx.get('jobs')` 返回 undefined（未声明服务不注入），必须 `ctx.inject(['jobs'], cb)`；客户端 bundle 改动后需重启 App（HMR 的 9230 通道在非 dev 模式不可用）。
+- 关键坑：客户端 `ctx.get('jobs')` 返回 undefined（未声明服务不注入），必须 `ctx.inject(['jobs'], cb)`；`sidebarRight` 同理；客户端 bundle 改动后需重启 App（HMR 的 9230 通道在非 dev 模式不可用）。
+- artifact 行带**存储副本**路径（`.dsh-workflows/runs/<id>/artifacts/<id>/v<N>/…`），「打开」经 `ctx.sidebarRight.openResource('dsh-resource://file/session/<sessionId>/<path>')` 复用原生预览；另有「复制路径」。
 
 ## 下一步
 

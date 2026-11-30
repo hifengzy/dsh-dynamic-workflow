@@ -92,7 +92,7 @@ export class RunFiles {
         await mkdir(versionDir, { recursive: true });
         const target = join(versionDir, basename(source));
         await copyFile(source, target);
-        return { bytes: info.size, path: workspacePath };
+        return { bytes: info.size, path: workspacePath, artifactPath: `${ROOT_DIR}/runs/${this.runId}/artifacts/${id}/v${version}/${basename(source)}` };
     }
     async publishMarkdown(id, version, content) {
         const bytes = Buffer.byteLength(content, 'utf8');
@@ -102,7 +102,8 @@ export class RunFiles {
         await mkdir(versionDir, { recursive: true });
         const target = join(versionDir, 'content.md');
         await writeFile(target, content, 'utf8');
-        return { bytes, path: `${ROOT_DIR}/runs/${this.runId}/artifacts/${id}/v${version}/content.md` };
+        const artifactPath = `${ROOT_DIR}/runs/${this.runId}/artifacts/${id}/v${version}/content.md`;
+        return { bytes, path: artifactPath, artifactPath };
     }
 }
 /** Rebuild the observable projection of a run from its journal + state file. */

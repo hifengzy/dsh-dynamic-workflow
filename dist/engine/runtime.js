@@ -231,6 +231,7 @@ export async function executeScript(input) {
             version: result.version,
             bytes: result.bytes,
             primary: opts?.primary === true,
+            ...(result.artifactPath !== undefined ? { artifactPath: result.artifactPath } : {}),
             ...(opts?.title !== undefined ? { title: opts.title } : {}),
             ...(opts?.description !== undefined ? { description: opts.description } : {}),
         });
@@ -245,6 +246,7 @@ export async function executeScript(input) {
                 ...(opts?.title !== undefined ? { title: opts.title } : {}),
                 ...(opts?.description !== undefined ? { description: opts.description } : {}),
                 ...(payload.path !== undefined ? { path: payload.path } : {}),
+                ...(result.artifactPath !== undefined ? { artifactPath: result.artifactPath } : {}),
             },
         });
         return { id, version: result.version };

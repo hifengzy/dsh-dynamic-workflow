@@ -207,6 +207,18 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dynamic-workflow-run'
     /** Resolved client jobs service; filled by the deferred `inject(['jobs'])`. */
     let jobsService
+    /** Right-sidebar navigation service, resolved lazily so previews are optional. */
+    let sidebarService
+    function openArtifact(sessionId, artifactPath) {
+      try {
+        if (!sidebarService || typeof sidebarService.openResource !== 'function') return false
+        sidebarService.openResource('dsh-resource://file/session/' + String(sessionId) + '/' + artifactPath)
+        return true
+      } catch (error) {
+        console.error('[dynamic-workflow] open artifact failed', error)
+        return false
+      }
+    }
     const watchRowsVia = (sessionId) => (jobsService ? jobsService.watchRows(sessionId) : () => undefined)
     const observeVia = (sessionId, id) => (jobsService ? jobsService.observe(sessionId, id) : () => undefined)
     const killVia = async (sessionId, id) => {
@@ -357,26 +369,25 @@ window.__ModuleLoader__.load({
       createPortal = undefined
     }
 
-    /** `id kind vN[ primary] <bytes>B [title] [path]` with the title/path kept opaque. */
+    /**
+     * `[artifact] id kind vN <primary 0|1> <bytes> <encoded artifactPath> <title…>`
+     * — the Host writes a fixed prefix so a title with spaces stays unambiguous.
+     */
     function parseArtifactLine(text) {
       const parts = text.split(' ')
       const id = parts[0] || ''
       const kind = parts[1] || ''
       const version = (parts[2] || '').replace(/^v/, '')
-      const primary = parts.indexOf('primary') !== -1
-      const bytesPart = parts.find((part) => /^\d+B$/.test(part)) || ''
-      const bytes = bytesPart === '' ? 0 : Number(bytesPart.slice(0, -1))
-      const titleParts = []
-      let path = ''
-      for (const part of parts.slice(3)) {
-        if (part === 'primary' || /^\d+B$/.test(part)) continue
-        if (part.indexOf('/') !== -1 || /\.(md|txt|json|html|png|jpg|jpeg|svg|csv|pdf)$/i.test(part)) {
-          path = part
-          continue
-        }
-        if (path === '') titleParts.push(part)
+      const primary = parts[3] === '1'
+      const bytes = Number(parts[4] || 0) || 0
+      let artifactPath = ''
+      try {
+        artifactPath = parts[5] ? decodeURIComponent(parts[5]) : ''
+      } catch {
+        artifactPath = parts[5] || ''
       }
-      return { id, kind, version, primary, bytes, title: titleParts.join(' '), path, raw: text }
+      const title = parts.slice(6).join(' ').trim()
+      return { id, kind, version, primary, bytes, title, artifactPath, raw: text }
     }
 
     /** Read a dot path from a reported item (`timing.after`). */
@@ -643,22 +654,32 @@ window.__ModuleLoader__.load({
             const label = artifact.id + ' · ' + artifact.kind + ' v' + artifact.version +
               (artifact.primary ? ' · primary' : '') + ' · ' + artifact.bytes + 'B' +
               (artifact.title ? ' · ' + artifact.title : '')
-            const copyPath = artifact.path
+            const path = artifact.artifactPath
+            const openButton = path
+              ? h('button', {
+                  key: 'open',
+                  type: 'button',
+                  style: Object.assign({}, panelStyles.chip, { cursor: 'pointer', marginLeft: '4px' }),
+                  title: '在右侧栏预览：' + path,
+                  onClick: () => openArtifact(sessionId, path),
+                }, '打开')
+              : null
+            const copyPath = path
               ? h('button', {
                   key: 'copy',
                   type: 'button',
                   style: Object.assign({}, panelStyles.chip, { cursor: 'pointer', marginLeft: '4px' }),
-                  title: '复制路径：' + artifact.path,
+                  title: '复制路径：' + path,
                   onClick: () => {
                     try {
-                      navigator.clipboard.writeText(artifact.path)
+                      navigator.clipboard.writeText(path)
                     } catch (error) {
                       console.error('[dynamic-workflow] copy failed', error)
                     }
                   },
                 }, '复制路径')
               : null
-            return h('div', { key: 'artifact-' + position, style: Object.assign({}, panelStyles.row, panelStyles.mono) }, label, copyPath)
+            return h('div', { key: 'artifact-' + position, style: Object.assign({}, panelStyles.row, panelStyles.mono) }, label, openButton, copyPath)
           }),
         ))
       }
@@ -763,6 +784,16 @@ window.__ModuleLoader__.load({
           } catch (error) {
             console.error('[dynamic-workflow] jobs access failed', error)
             attach(undefined)
+          }
+        }
+        if (typeof ctx.inject === 'function') {
+          try {
+            ctx.inject(['sidebarRight'], (inner) => {
+              sidebarService = inner.sidebarRight
+              console.info('[dynamic-workflow] sidebar service attached=' + String(Boolean(sidebarService)))
+            })
+          } catch (error) {
+            console.error('[dynamic-workflow] sidebar injection failed', error)
           }
         }
         console.info('[dynamic-workflow] client loaded')

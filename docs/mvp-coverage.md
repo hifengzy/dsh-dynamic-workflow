@@ -97,7 +97,7 @@
 | UI-403 保存库优先 | ✔ | `list_saved_workflows` 供主 agent 在重写前先查；工作流以会话语言描述 |
 | UI-404–408 提交/诊断/修复/确认 | ✔ | |
 | UI-409–412 确认窗 | ✔ | phase 图（结构序箭头）、命令集、全文、批准后果 |
-| UI-413–419 运行面板 | ◐ | 输入框下方「动态工作流」药丸（空闲/运行中/已完成，可停止）：phase 时间线（✓/▶/○）、子代理卡片、artifact 清单（复制路径）、条目流、log 尾部；preset 仪表盘已绘制 metrics/table/board/chart（UI-444/448 ✔）；provider 等待徽标 ✗；artifact 无内置预览（UI-417 ◐） |
+| UI-413–419 运行面板 | ◐ | 输入框下方「动态工作流」药丸（空闲/运行中/已完成，可停止）：phase 时间线（✓/▶/○）、子代理卡片、artifact 清单（打开＝右侧栏原生预览、复制路径）、条目流、log 尾部；preset 仪表盘已绘制 metrics/table/board/chart（UI-444/448 ✔）；仅缺 provider 等待徽标 |
 | FR-405 查询三类 | ◐ | 快照 + 列表 ✔；阻塞等待 ✗ |
 | UI-420–425 escalation | ✔ | 通知含 run id/子代理名/问题/证据/`dwfq-` id，follow-up 消息送达；单点挂起、无超时、逐字答复、快照兜底（`pendingQuestions`）均实机验证 |
 | UI-426–432 hole 通道 | ◐ | 通知字段 ✔、补洞 ✔、同 run ✔；确认窗规则与模型提示 ✗ |

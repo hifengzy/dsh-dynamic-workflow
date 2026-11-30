@@ -271,7 +271,7 @@ export class WorkflowService {
                     record.artifacts[index] = event.summary;
                 else
                     record.artifacts.push(event.summary);
-                this.emitProgress(record.state.runId, 'log', `[artifact] ${event.summary.id} ${event.summary.kind} v${event.summary.version}${event.summary.primary ? ' primary' : ''} ${event.summary.bytes}B${event.summary.title !== undefined ? ` ${event.summary.title}` : ''}${event.summary.path !== undefined ? ` ${event.summary.path}` : ''}`);
+                this.emitProgress(record.state.runId, 'log', `[artifact] ${event.summary.id} ${event.summary.kind} v${event.summary.version} ${event.summary.primary ? '1' : '0'} ${event.summary.bytes} ${event.summary.artifactPath !== undefined ? encodeURIComponent(event.summary.artifactPath) : ''} ${event.summary.title ?? ''}`.trimEnd());
                 void record.files.writeState(record.state);
                 break;
             }
@@ -301,7 +301,7 @@ export class WorkflowService {
         const result = request.kind === 'file'
             ? await record.files.publishFile(record.workspace, request.id, version, String(request.path))
             : await record.files.publishMarkdown(request.id, version, String(request.content ?? ''));
-        return { id: request.id, version, bytes: result.bytes };
+        return { id: request.id, version, bytes: result.bytes, ...(result.artifactPath !== undefined ? { artifactPath: result.artifactPath } : {}) };
     }
     // -------------------------------------------------------------------------
     // reads

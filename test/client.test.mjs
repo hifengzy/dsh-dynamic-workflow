@@ -128,7 +128,7 @@ test('the run reader parses the tagged job lines into panel sections', () => {
       '[agent] 调研员 busy',
       '[agent] 调研员 idle',
       '[agent] 评审 员 busy',
-      '[artifact] report markdown v1 primary 12B 报告 docs/report.md',
+      '[artifact] report markdown v1 1 12 .dsh-workflows%2Fruns%2Fdwfrun-1%2Fartifacts%2Freport%2Fv1%2Fcontent.md 报告',
       '[preset] board1 board {"key":"k","status":"s","columns":["todo","done"]}',
       '[report] board1 {"k":"a","s":"todo"}',
       '普通日志一行',
@@ -146,7 +146,8 @@ test('the run reader parses the tagged job lines into panel sections', () => {
   assert.equal(parsed.artifacts[0].version, '1')
   assert.equal(parsed.artifacts[0].primary, true)
   assert.equal(parsed.artifacts[0].bytes, 12)
-  assert.equal(parsed.artifacts[0].path, 'docs/report.md')
+  assert.equal(parsed.artifacts[0].artifactPath, '.dsh-workflows/runs/dwfrun-1/artifacts/report/v1/content.md')
+  assert.equal(parsed.artifacts[0].title, '报告')
   assert.equal(parsed.presets.length, 1)
   assert.equal(parsed.presets[0].id, 'board1')
   assert.equal(parsed.presets[0].kind, 'board')

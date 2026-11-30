@@ -74,7 +74,7 @@ export interface RuntimeHost {
     path?: string
     content?: string
     opts?: { title?: string; description?: string; primary?: boolean; contentType?: string }
-  }): Promise<{ id: string; version: number; bytes: number }>
+  }): Promise<{ id: string; version: number; bytes: number; artifactPath?: string }>
   emit(event: RunEvent): void
 }
 
@@ -315,6 +315,7 @@ export async function executeScript(input: ExecuteInput): Promise<ExecuteOutcome
       version: result.version,
       bytes: result.bytes,
       primary: opts?.primary === true,
+      ...(result.artifactPath !== undefined ? { artifactPath: result.artifactPath } : {}),
       ...(opts?.title !== undefined ? { title: opts.title } : {}),
       ...(opts?.description !== undefined ? { description: opts.description } : {}),
     })
@@ -329,6 +330,7 @@ export async function executeScript(input: ExecuteInput): Promise<ExecuteOutcome
         ...(opts?.title !== undefined ? { title: opts.title } : {}),
         ...(opts?.description !== undefined ? { description: opts.description } : {}),
         ...(payload.path !== undefined ? { path: payload.path } : {}),
+        ...(result.artifactPath !== undefined ? { artifactPath: result.artifactPath } : {}),
       },
     })
     return { id, version: result.version }

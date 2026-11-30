@@ -584,8 +584,8 @@
       "stage": "m2",
       "title": "M2 artifact 卡片与 preset 投影",
       "summary": "content 族发布即开，preset 族 chart/table/metrics/board 由 report 驱动实时生长并跨重放存活。",
-      "detail": "artifact 清单与路径复制已完成；剩余：点击预览/打开（需要客户端可访问的文件预览通道或宿主导出 API）。",
-      "status": "in-progress",
+      "detail": "artifact 清单行带存储副本路径：打开＝右侧栏原生文件预览（Markdown/图片/PDF/Office…），复制路径兜底；sidebarRight 经 ctx.inject 延迟注入。单测覆盖存储路径进入快照与标签行。",
+      "status": "done",
       "basis": "documented",
       "human": {
         "type": "none"

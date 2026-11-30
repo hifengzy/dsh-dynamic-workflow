@@ -379,7 +379,7 @@ export class WorkflowService {
         this.emitProgress(
           record.state.runId,
           'log',
-          `[artifact] ${event.summary.id} ${event.summary.kind} v${event.summary.version}${event.summary.primary ? ' primary' : ''} ${event.summary.bytes}B${event.summary.title !== undefined ? ` ${event.summary.title}` : ''}${event.summary.path !== undefined ? ` ${event.summary.path}` : ''}`,
+          `[artifact] ${event.summary.id} ${event.summary.kind} v${event.summary.version} ${event.summary.primary ? '1' : '0'} ${event.summary.bytes} ${event.summary.artifactPath !== undefined ? encodeURIComponent(event.summary.artifactPath) : ''} ${event.summary.title ?? ''}`.trimEnd(),
         )
         void record.files.writeState(record.state)
         break
@@ -405,14 +405,14 @@ export class WorkflowService {
   private async publish(
     record: RunRecord,
     request: { runId: string; id: string; kind: 'file' | 'markdown'; path?: string; content?: string; opts?: { title?: string; description?: string; primary?: boolean; contentType?: string } },
-  ): Promise<{ id: string; version: number; bytes: number }> {
+  ): Promise<{ id: string; version: number; bytes: number; artifactPath?: string }> {
     const previous = record.artifacts.find((a) => a.id === request.id)
     const version = (previous?.version ?? 0) + 1
     const result =
       request.kind === 'file'
         ? await record.files.publishFile(record.workspace, request.id, version, String(request.path))
         : await record.files.publishMarkdown(request.id, version, String(request.content ?? ''))
-    return { id: request.id, version, bytes: result.bytes }
+    return { id: request.id, version, bytes: result.bytes, ...(result.artifactPath !== undefined ? { artifactPath: result.artifactPath } : {}) }
   }
 
   // -------------------------------------------------------------------------
