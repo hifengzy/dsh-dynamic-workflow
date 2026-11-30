@@ -99,17 +99,18 @@ test('the panel renders fields from the form snapshot and mutates on save', () =
   assert.ok(rows.length >= 7, `expected 6 field rows and a footer, got ${rows.length}`)
 })
 
-test('the run panel registers on the header actions when the jobs service exists', () => {
+test('the run panel registers on the composer dock when the jobs service exists', () => {
   const contribution = loadClient()
   const { ctx, registrations, injected } = fakeContext({ withJobs: true })
   contribution.module.apply(ctx)
-  assert.deepEqual(injected, ['plugins.row.config', 'conversation.session.header.actions'])
-  const header = registrations.find((entry) => entry.spec.name === 'conversation.session.header.actions')
-  assert.ok(header !== undefined)
-  assert.equal(header.spec.id, 'dynamic-workflow-run')
-  assert.equal(header.spec.order, 25)
-  const face = header.spec.inject()
-  assert.equal(typeof face.hooks.jobs, 'object')
+  assert.deepEqual(injected, ['plugins.row.config', 'conversation.composer.dock'])
+  const dock = registrations.find((entry) => entry.spec.name === 'conversation.composer.dock')
+  assert.ok(dock !== undefined)
+  assert.equal(dock.spec.id, 'dynamic-workflow-run')
+  assert.equal(dock.spec.order, 15)
+  const face = dock.spec.inject()
+  assert.equal(typeof face.jobsSource, 'object')
+  assert.equal(typeof face.jobsSource.getSnapshot, 'function')
   assert.equal(typeof face.watchRows, 'function')
   assert.equal(typeof face.observe, 'function')
 })
@@ -146,7 +147,7 @@ test('the run panel renders a status pill for this session job', () => {
   const contribution = loadClient()
   const { ctx, registrations } = fakeContext({ withJobs: true })
   contribution.module.apply(ctx)
-  const Panel = registrations.find((entry) => entry.spec.name === 'conversation.session.header.actions').component
+  const Panel = registrations.find((entry) => entry.spec.name === 'conversation.composer.dock').component
   const rows = {
     'session-1': [
       { id: 'workflow-1', kind: 'workflow', label: '动态工作流 · 冒烟', status: 'running', progress: '汇总' },
@@ -155,13 +156,15 @@ test('the run panel renders a status pill for this session job', () => {
   const observed = {
     'workflow-1': { text: '[manifest] 取证|汇总\n[agent] 调研员 busy\n普通日志' },
   }
-  const useJobs = (selector) => selector({ rows, observed })
-  const pill = Panel({ sessionId: 'session-1', hooks: { jobs: useJobs }, watchRows: () => () => undefined, observe: () => () => undefined })
+  const source = { getSnapshot: () => ({ rows, observed }), subscribe: () => () => undefined }
+  const pill = Panel({ sessionId: 'session-1', jobsSource: source, watchRows: () => () => undefined, observe: () => () => undefined })
   assert.equal(pill.type, 'button')
   const text = JSON.stringify(pill)
   assert.match(text, /动态工作流/)
   assert.match(text, /汇总/)
 
-  const otherSession = Panel({ sessionId: 'session-2', hooks: { jobs: useJobs }, watchRows: () => () => undefined, observe: () => () => undefined })
-  assert.equal(otherSession, null)
+  // A session with no run keeps a muted marker, so the panel stays discoverable.
+  const otherSession = Panel({ sessionId: 'session-2', jobsSource: source, watchRows: () => () => undefined, observe: () => () => undefined })
+  assert.equal(otherSession.type, 'button')
+  assert.match(JSON.stringify(otherSession), /待运行/)
 })

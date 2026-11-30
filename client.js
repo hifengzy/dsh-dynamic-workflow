@@ -277,7 +277,7 @@ window.__ModuleLoader__.load({
       dot: { width: '7px', height: '7px', borderRadius: '50%', flex: '0 0 auto' },
       backdrop: { position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.10)', zIndex: 9998 },
       sheet: {
-        position: 'fixed', top: '56px', right: '16px', width: '340px', maxHeight: '70vh', overflow: 'auto',
+        position: 'fixed', bottom: '112px', right: '16px', width: '340px', maxHeight: '60vh', overflow: 'auto',
         zIndex: 9999, background: 'var(--dsw-alias-surface-0, #fff)', color: COLORS.text,
         border: `1px solid ${COLORS.line}`, borderRadius: '10px', padding: '12px',
         boxShadow: '0 8px 28px rgba(0,0,0,0.18)', fontSize: '12px', lineHeight: '1.5',
@@ -307,16 +307,20 @@ window.__ModuleLoader__.load({
       createPortal = undefined
     }
 
-    function useNoJobs() {
-      return undefined
+    function useJobsSnapshot(source) {
+      const [snapshot, setSnapshot] = React.useState(() => (source && typeof source.getSnapshot === 'function' ? source.getSnapshot() : { rows: {}, observed: {} }))
+      React.useEffect(() => {
+        if (!source || typeof source.subscribe !== 'function') return undefined
+        return source.subscribe(() => setSnapshot(source.getSnapshot()))
+      }, [source])
+      return snapshot
     }
 
     function RunPanel(props) {
-      // `hooks.jobs` is bound by the renderer as a selector hook (like useJobs
-      // in the native job list); calling it unconditionally keeps hook order.
-      const useJobs = (props.hooks && props.hooks.jobs) || useNoJobs
-      const rowsBySession = useJobs((state) => state.rows) || {}
-      const observedById = useJobs((state) => state.observed) || {}
+      const source = props.jobsSource
+      const snapshot = useJobsSnapshot(source)
+      const rowsBySession = (snapshot && snapshot.rows) || {}
+      const observedById = (snapshot && snapshot.observed) || {}
       const sessionId = props.sessionId || (props.session && (props.session.id || props.session.sessionId))
       const [open, setOpen] = React.useState(false)
       const rows = (rowsBySession[sessionId] || []).filter(
@@ -334,7 +338,21 @@ window.__ModuleLoader__.load({
         return props.observe(sessionId, active.id)
       }, [sessionId, active && active.id])
 
-      if (!active) return null
+      if (!active) {
+        // Idle marker: its presence alone proves the client half loaded, and it
+        // keeps the panel discoverable before the first run.
+        return h('button', {
+          type: 'button',
+          style: Object.assign({}, panelStyles.pill, { opacity: 0.72 }),
+          'aria-label': '动态工作流（本会话暂无运行）',
+          title: '动态工作流：本会话暂无运行',
+          onClick: () => setOpen((value) => !value),
+        },
+          h('span', { style: Object.assign({}, panelStyles.dot, { background: COLORS.muted }) }),
+          h('span', null, '动态工作流'),
+          h('span', { style: { color: COLORS.muted } }, ' · 待运行'),
+        )
+      }
 
       const observed = (observedById[active.id] && observedById[active.id].text) || ''
       const parsed = parseJobText(observed)
@@ -449,19 +467,22 @@ window.__ModuleLoader__.load({
             jobs = undefined
           }
         }
-        // One diagnostic line: the browser console says exactly which half is
-        // missing when the run pill does not appear.
-        console.debug('[dynamic-workflow] client loaded', {
+        // A visible diagnostic: `info` survives the default DevTools levels, so
+        // the console answers "did the client half load?" without a run.
+        console.info('[dynamic-workflow] client loaded', {
           hasJobs: Boolean(jobs),
           canWatch: Boolean(jobs && typeof jobs.watchRows === 'function'),
+          hasState: Boolean(jobs && jobs.state),
         })
         if (!jobs || typeof jobs.watchRows !== 'function') return
-        ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({
-          name: 'conversation.session.header.actions',
+        // The dock sits under the composer, so the marker is visible without a
+        // run and does not compete with the native job list in the header.
+        ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
+          name: 'conversation.composer.dock',
           id: PANEL_ID,
-          order: 25,
+          order: 15,
           inject: () => ({
-            hooks: { jobs: jobs.state },
+            jobsSource: jobs.state,
             watchRows: (sessionId) => jobs.watchRows(sessionId),
             observe: (sessionId, id) => jobs.observe(sessionId, id),
           }),
