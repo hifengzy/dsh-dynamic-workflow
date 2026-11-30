@@ -442,6 +442,19 @@ window.__ModuleLoader__.load({
         } catch {
           jobs = undefined
         }
+        if (!jobs) {
+          try {
+            jobs = ctx.jobs
+          } catch {
+            jobs = undefined
+          }
+        }
+        // One diagnostic line: the browser console says exactly which half is
+        // missing when the run pill does not appear.
+        console.debug('[dynamic-workflow] client loaded', {
+          hasJobs: Boolean(jobs),
+          canWatch: Boolean(jobs && typeof jobs.watchRows === 'function'),
+        })
         if (!jobs || typeof jobs.watchRows !== 'function') return
         ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({
           name: 'conversation.session.header.actions',
