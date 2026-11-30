@@ -5,12 +5,17 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { apply } from '../dist/index.js'
 
-/** Build a fake Cordis context that records registrations. */
+/**
+ * Build a fake Cordis context that records registrations and mimics Cordis's
+ * injection guard: reading a service the plugin did not inject throws, so a
+ * bare `ctx.someService` risks nothing only if it goes through `get()`.
+ */
 function fakeContext(workspace) {
   const tools = new Map()
   const commands = []
   const activated = []
-  const ctx = {
+  const services = new Map()
+  const base = {
     tools: {
       register(definition) {
         tools.set(definition.name, definition)
@@ -26,30 +31,33 @@ function fakeContext(workspace) {
         return () => undefined
       },
     },
-    subagents: {
-      async startActivation(spec) {
-        activated.push(spec)
-        return {
-          childId: `child-${activated.length}`,
-          name: 'child',
-          result: Promise.resolve({ output: [{ type: 'text', text: `子代理回答 ${activated.length}` }], stopReason: 'completed' }),
-          dispose: async () => undefined,
-        }
-      },
-    },
-    workingDirectory: {
-      async ensure() {
-        return workspace
-      },
-    },
-    get() {
-      return undefined
-    },
     effect(callback) {
       callback()
     },
   }
-  return { ctx, tools, commands, activated }
+  services.set('workingDirectory', { async ensure() { return workspace } })
+  services.set('subagents', {
+    async startActivation(spec) {
+      activated.push(spec)
+      return {
+        childId: `child-${activated.length}`,
+        name: 'child',
+        result: Promise.resolve({ output: [{ type: 'text', text: `子代理回答 ${activated.length}` }], stopReason: 'completed' }),
+        dispose: async () => undefined,
+      }
+    },
+  })
+  const ctx = new Proxy(base, {
+    get(target, property) {
+      if (property in target) return target[property]
+      if (property === 'get') return (name) => services.get(name)
+      if (typeof property === 'string') {
+        throw new Error(`cannot get property "${property}" without inject`)
+      }
+      return undefined
+    },
+  })
+  return { ctx, tools, commands, activated, services }
 }
 
 const CONFIG = {
@@ -188,4 +196,97 @@ test('settings toggle disables the whole surface', () => {
   apply(ctx, { ...CONFIG, enabled: false })
   assert.equal(tools.size, 0)
   assert.equal(commands.length, 0)
+})
+
+test('fill_workflow_hole grows the script, keeps the run id and replays settled asks', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-host-hole-'))
+  const { ctx, tools, activated } = fakeContext(workspace)
+  apply(ctx, CONFIG)
+
+  await tools.get('load_workflow_authoring').execute({}, EXEC)
+  const script = `
+interface Plan {
+  /** Steps to take. */
+  steps: string[]
+}
+phase("盘点");
+const scout = agent("侦察员");
+const survey = await scout.ask("列出目录");
+const plan = await hole<Plan>("决定步骤", \`盘点结果：\${survey}\`);
+return plan;
+`
+  const prepared = await tools.get('create_workflow').execute({ script, name: '补洞' }, EXEC)
+  assert.equal(prepared.ok, true, prepared.text)
+  const payload = JSON.parse(prepared.data)
+  const approved = await tools.get('confirm_workflow').execute({ confirmation_id: payload.confirmationId, approve: true }, EXEC)
+  const runId = /run id：(\S+)/.exec(approved.text)?.[1]
+  assert.ok(runId !== undefined)
+
+  // Wait until the run is parked on the hole.
+  let snapshot
+  for (let i = 0; i < 100; i++) {
+    const result = await tools.get('get_workflow_run').execute({ run_id: runId }, EXEC)
+    snapshot = JSON.parse(result.data)
+    if (snapshot.pendingHoles.length > 0) break
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  assert.equal(snapshot.pendingHoles.length, 1, JSON.stringify(snapshot))
+  const hole = snapshot.pendingHoles[0]
+  assert.equal(hole.name, '决定步骤')
+  assert.equal(hole.type, 'Plan')
+  assert.match(hole.prompt, /盘点结果：子代理回答/)
+  assert.equal(snapshot.status, 'running')
+
+  const filled = await tools.get('fill_workflow_hole').execute(
+    { run_id: runId, hole_id: hole.holeId, script: 'return { steps: ["写文档", "跑测试"] };' },
+    EXEC,
+  )
+  assert.equal(filled.ok, true, filled.text)
+  assert.match(filled.text, new RegExp(runId))
+
+  for (let i = 0; i < 100; i++) {
+    const result = await tools.get('get_workflow_run').execute({ run_id: runId }, EXEC)
+    snapshot = JSON.parse(result.data)
+    if (snapshot.status !== 'running') break
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  assert.equal(snapshot.status, 'completed', snapshot.error)
+  assert.deepEqual(snapshot.result, { steps: ['写文档', '跑测试'] })
+  // The settled ask replayed from the journal instead of paying again.
+  assert.equal(activated.length, 1, 'the ask must not run twice after the hole fill')
+})
+
+test('a compiled body failure keeps the hole waiting', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-host-hole-bad-'))
+  const { ctx, tools } = fakeContext(workspace)
+  apply(ctx, CONFIG)
+  await tools.get('load_workflow_authoring').execute({}, EXEC)
+  const script = `
+interface Plan { steps: string[] }
+phase("盘点");
+const plan = await hole<Plan>("决定步骤", "等一段代码");
+return plan;
+`
+  const prepared = await tools.get('create_workflow').execute({ script, name: '补洞诊断' }, EXEC)
+  assert.equal(prepared.ok, true, prepared.text)
+  const payload = JSON.parse(prepared.data)
+  const approved = await tools.get('confirm_workflow').execute({ confirmation_id: payload.confirmationId, approve: true }, EXEC)
+  const runId = /run id：(\S+)/.exec(approved.text)?.[1]
+  let snapshot
+  for (let i = 0; i < 100; i++) {
+    const result = await tools.get('get_workflow_run').execute({ run_id: runId }, EXEC)
+    snapshot = JSON.parse(result.data)
+    if (snapshot.pendingHoles.length > 0) break
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  const hole = snapshot.pendingHoles[0]
+  const bad = await tools.get('fill_workflow_hole').execute(
+    { run_id: runId, hole_id: hole.holeId, script: 'const broken: number = "oops"; return { steps: [] };' },
+    EXEC,
+  )
+  assert.equal(bad.ok, false)
+  assert.match(bad.text, /未拼接任何内容/)
+  const after = JSON.parse((await tools.get('get_workflow_run').execute({ run_id: runId }, EXEC)).data)
+  assert.equal(after.status, 'running')
+  assert.equal(after.pendingHoles.length, 1)
 })

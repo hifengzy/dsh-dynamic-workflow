@@ -53,12 +53,21 @@ export interface JobsRuntime {
 export interface HarnessContext {
   tools: { register(definition: unknown): () => void; get(name: string, scope?: unknown): unknown }
   commands: { register(definition: unknown): () => void }
-  subagents?: SubagentRuntime
-  jobs?: JobsRuntime
-  workingDirectory?: { ensure(agent: unknown, signal?: AbortSignal): Promise<string> }
-  userQuestions?: { ask(request: Record<string, unknown>): Promise<{ answers: Array<{ id: string; selected: string[]; custom?: string }> }> }
+  /**
+   * Cordis throws when a plugin reads a service it did not inject — even to
+   * test it for `undefined`. Optional services are therefore always reached
+   * through `get()`, which answers `undefined` instead.
+   */
   get(key: string): unknown
   effect(callback: () => (() => void) | void): void
+}
+
+export function service<T>(ctx: HarnessContext, name: string): T | undefined {
+  try {
+    return (ctx.get(name) as T | undefined) ?? undefined
+  } catch {
+    return undefined
+  }
 }
 
 /** Per-run conversation memory for the transcript-replay subagent strategy. */
@@ -77,7 +86,8 @@ export function appendTranscript(runId: string, turn: string): void {
 }
 
 export async function ensureWorkspace(ctx: HarnessContext, agent: AgentLike, signal: AbortSignal): Promise<string> {
-  if (ctx.workingDirectory !== undefined) return await ctx.workingDirectory.ensure(agent, signal)
+  const workingDirectory = service<{ ensure(agent: unknown, signal?: AbortSignal): Promise<string> }>(ctx, 'workingDirectory')
+  if (workingDirectory !== undefined) return await workingDirectory.ensure(agent, signal)
   return process.cwd()
 }
 
@@ -112,7 +122,8 @@ export async function askSubagent(
   request: AskRequest,
   runId: string,
 ): Promise<AskResponse> {
-  if (ctx.subagents === undefined) throw new Error('宿主未提供 subagents 服务，无法创建子代理')
+  const subagents = service<SubagentRuntime>(ctx, 'subagents')
+  if (subagents === undefined) throw new Error('宿主未提供 subagents 服务，无法创建子代理')
   const transcript = transcriptFor(runId)
   const prompt = [
     request.persona !== undefined && request.persona.trim() !== '' ? `## 你的人格与判断标准\n${request.persona.trim()}\n` : '',
@@ -137,13 +148,13 @@ export async function askSubagent(
 
   let activation: Awaited<ReturnType<SubagentRuntime['startActivation']>>
   try {
-    activation = await ctx.subagents.startActivation(spec)
+    activation = await subagents.startActivation(spec)
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     if (/ACTIVATION_LIMIT_REACHED/i.test(message)) {
       // The host caps live children per tree; wait briefly and retry once.
       await new Promise((resolve) => setTimeout(resolve, 1500))
-      activation = await ctx.subagents.startActivation(spec)
+      activation = await subagents.startActivation(spec)
     } else {
       throw error
     }
@@ -226,10 +237,10 @@ export async function askConfirmation(
   signal: AbortSignal,
   card: ConfirmationCard,
 ): Promise<'approve' | 'reject' | 'unavailable'> {
-  const service = ctx.userQuestions ?? (ctx.get('userQuestions') as HarnessContext['userQuestions'])
-  if (service === undefined) return 'unavailable'
+  const questions = service<{ ask(request: Record<string, unknown>): Promise<{ answers: Array<{ id: string; selected: string[]; custom?: string }> }> }>(ctx, 'userQuestions')
+  if (questions === undefined) return 'unavailable'
   try {
-    const answer = await service.ask({
+    const answer = await questions.ask({
       questions: [
         {
           id: 'confirm-workflow',
@@ -270,9 +281,10 @@ export function startWorkflowJob(
     render: (notice: RunNotice) => string
   },
 ): { jobId?: string } {
-  if (ctx.jobs === undefined) return {}
+  const jobs = service<JobsRuntime>(ctx, 'jobs')
+  if (jobs === undefined) return {}
   try {
-    const jobId = ctx.jobs.start({
+    const jobId = jobs.start({
       kind: 'workflow',
       label: `动态工作流 · ${options.label}`,
       owner: options.ownerId,

@@ -10,6 +10,14 @@ import { fileURLToPath } from 'node:url';
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
 const here = dirname(fileURLToPath(import.meta.url));
 const ASSET_ROOT = join(here, '..', 'assets');
+export function service(ctx, name) {
+    try {
+        return ctx.get(name) ?? undefined;
+    }
+    catch {
+        return undefined;
+    }
+}
 /** Per-run conversation memory for the transcript-replay subagent strategy. */
 const transcripts = new Map();
 export function transcriptFor(runId) {
@@ -23,8 +31,9 @@ export function appendTranscript(runId, turn) {
     transcripts.set(runId, next.length > 24_000 ? next.slice(next.length - 24_000) : next);
 }
 export async function ensureWorkspace(ctx, agent, signal) {
-    if (ctx.workingDirectory !== undefined)
-        return await ctx.workingDirectory.ensure(agent, signal);
+    const workingDirectory = service(ctx, 'workingDirectory');
+    if (workingDirectory !== undefined)
+        return await workingDirectory.ensure(agent, signal);
     return process.cwd();
 }
 export function authoringText() {
@@ -52,7 +61,8 @@ function readPackageVersion() {
  * output comes from the host's `outputSchema` support.
  */
 export async function askSubagent(ctx, owner, request, runId) {
-    if (ctx.subagents === undefined)
+    const subagents = service(ctx, 'subagents');
+    if (subagents === undefined)
         throw new Error('宿主未提供 subagents 服务，无法创建子代理');
     const transcript = transcriptFor(runId);
     const prompt = [
@@ -78,14 +88,14 @@ export async function askSubagent(ctx, owner, request, runId) {
         spec.outputSchema = request.schema;
     let activation;
     try {
-        activation = await ctx.subagents.startActivation(spec);
+        activation = await subagents.startActivation(spec);
     }
     catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         if (/ACTIVATION_LIMIT_REACHED/i.test(message)) {
             // The host caps live children per tree; wait briefly and retry once.
             await new Promise((resolve) => setTimeout(resolve, 1500));
-            activation = await ctx.subagents.startActivation(spec);
+            activation = await subagents.startActivation(spec);
         }
         else {
             throw error;
@@ -164,11 +174,11 @@ function tryParseJson(text) {
 }
 /** Ask the user to approve a run in the host's own question card. */
 export async function askConfirmation(ctx, agent, signal, card) {
-    const service = ctx.userQuestions ?? ctx.get('userQuestions');
-    if (service === undefined)
+    const questions = service(ctx, 'userQuestions');
+    if (questions === undefined)
         return 'unavailable';
     try {
-        const answer = await service.ask({
+        const answer = await questions.ask({
             questions: [
                 {
                     id: 'confirm-workflow',
@@ -200,10 +210,11 @@ export async function askConfirmation(ctx, agent, signal, card) {
 export const progressSinks = new Map();
 /** Register a settled run as a background job so DSH announces completion. */
 export function startWorkflowJob(ctx, options) {
-    if (ctx.jobs === undefined)
+    const jobs = service(ctx, 'jobs');
+    if (jobs === undefined)
         return {};
     try {
-        const jobId = ctx.jobs.start({
+        const jobId = jobs.start({
             kind: 'workflow',
             label: `动态工作流 · ${options.label}`,
             owner: options.ownerId,

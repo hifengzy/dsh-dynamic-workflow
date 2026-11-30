@@ -18,8 +18,8 @@ import { registerWorkflowTools } from './tools.js'
 
 export const name = 'dynamic-workflow'
 
-/** Only services that must exist: without tools or commands there is no surface. */
-export const inject = ['tools', 'commands']
+/** Services required for activation; optional ones are read through `ctx.get()`. */
+export const inject = ['tools', 'commands', 'workingDirectory', 'subagents']
 
 export { Config } from './config.js'
 

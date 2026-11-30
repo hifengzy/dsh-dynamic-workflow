@@ -11,8 +11,8 @@ import { WorkflowService } from './engine/service.js';
 import { askSubagent, notifyOwner, progressSinks, renderNotice } from './harness.js';
 import { registerWorkflowTools } from './tools.js';
 export const name = 'dynamic-workflow';
-/** Only services that must exist: without tools or commands there is no surface. */
-export const inject = ['tools', 'commands'];
+/** Services required for activation; optional ones are read through `ctx.get()`. */
+export const inject = ['tools', 'commands', 'workingDirectory', 'subagents'];
 export { Config } from './config.js';
 function directive(request) {
     const goal = request.trim() === '' ? '（用户没有写需求；先用一句话问清要做什么，再继续。）' : request.trim();

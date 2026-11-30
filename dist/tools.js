@@ -19,10 +19,10 @@ const TEXT_OUTPUT = {
 function renderText(_args, value) {
     return [{ type: 'text', text: value.text }];
 }
-function formatDiagnostics(diagnostics, draftPath) {
+function formatDiagnostics(diagnostics, draftPath, headline = '编译失败，**未运行任何东西**。') {
     const lines = diagnostics.map((d) => `${d.file}:${d.line}:${d.column} ${d.code === 'TS' ? '' : `[${d.code}] `}${d.message}`);
     return [
-        '编译失败，**未运行任何东西**。',
+        headline,
         `草稿：${draftPath}`,
         '诊断：',
         ...lines.map((line, index) => `${index + 1}. ${line}`),
@@ -249,7 +249,7 @@ export function registerWorkflowTools(ctx, config, service, authoring) {
                 ...(args.path !== undefined ? { path: args.path } : {}),
             });
             if (result.status === 'compile_failed') {
-                return { ok: false, text: formatDiagnostics(result.diagnostics, result.fillPath) };
+                return { ok: false, text: formatDiagnostics(result.diagnostics, result.fillPath, '补洞体编译失败，**未拼接任何内容**；洞仍在等待。') };
             }
             return {
                 ok: true,
