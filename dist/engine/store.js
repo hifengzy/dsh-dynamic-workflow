@@ -13,6 +13,8 @@ import { Journal } from './journal.js';
 import { resolveInside } from './world.js';
 export const ROOT_DIR = '.dsh-workflows';
 export const ARTIFACT_FILE_CAP = 20 * 1024 * 1024;
+/** Versions kept per artifact id; the next publish is refused (D23, OQ-3). */
+export const ARTIFACT_VERSION_CAP = 16;
 export const ARTIFACT_MARKDOWN_CAP = 256 * 1024;
 export function runRoot(workspace) {
     return join(workspace, ROOT_DIR);
@@ -82,6 +84,8 @@ export class RunFiles {
         await writeFile(join(this.dir, 'script.dwf.ts'), source, 'utf8');
     }
     async publishFile(workspace, id, version, workspacePath) {
+        if (version > ARTIFACT_VERSION_CAP)
+            throw new Error(`artifact「${id}」已有 ${ARTIFACT_VERSION_CAP} 个版本；同一 id 最多 16 版，换一个 id 或复用最新版`);
         const source = resolveInside(workspace, workspacePath);
         const info = await stat(source);
         if (!info.isFile())
@@ -95,6 +99,8 @@ export class RunFiles {
         return { bytes: info.size, path: workspacePath, artifactPath: `${ROOT_DIR}/runs/${this.runId}/artifacts/${id}/v${version}/${basename(source)}` };
     }
     async publishMarkdown(id, version, content) {
+        if (version > ARTIFACT_VERSION_CAP)
+            throw new Error(`artifact「${id}」已有 ${ARTIFACT_VERSION_CAP} 个版本；同一 id 最多 16 版，换一个 id 或复用最新版`);
         const bytes = Buffer.byteLength(content, 'utf8');
         if (bytes > ARTIFACT_MARKDOWN_CAP)
             throw new Error(`markdown 超过 256 KB 上限（${bytes} 字节）`);

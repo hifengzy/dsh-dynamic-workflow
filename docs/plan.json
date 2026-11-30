@@ -684,8 +684,8 @@
       "stage": "m2",
       "title": "M2 产物存储完整版",
       "summary": "版本链、primary 标记持久化、清单载荷（id/类型/版本号/primary/字节数）。",
-      "detail": "同一 id 每次发布铸新版本并保留旧版；版本上限 16 的超限行为待 spec-decisions（§2.13 OQ-3）；resume 后按 journal 重建投影。",
-      "status": "planned",
+      "detail": "同一 id 每次发布铸新版本（目录保留旧版）；16 版上限之外的发布拒绝且可被脚本 catch（D23）；resume 后按 journal 重建投影。",
+      "status": "done",
       "basis": "documented",
       "human": {
         "type": "none"

@@ -286,3 +286,63 @@ return { done: true };
   assert.equal(compiled.ok, true, JSON.stringify(compiled.diagnostics))
   assert.deepEqual(compiled.manifest.edges, [{ from: '甲段', to: '乙段' }])
 })
+
+test('an artifact id keeps 16 versions and refuses the 17th catchably', async () => {
+  const source = `
+phase("发布");
+const created: string[] = [];
+for (let i = 0; i < 17; i++) {
+  try {
+    const ref = await artifact.markdown("report", "v" + String(i));
+    created.push(String(ref.version));
+  } catch (error) {
+    created.push(String((error as { message?: string }).message).includes("16") ? "capped" : "other");
+  }
+}
+return { created };
+`
+  const compiled = compile(source)
+  assert.equal(compiled.ok, true, JSON.stringify(compiled.diagnostics ?? []))
+  const events = []
+  const journal = new Journal(join(workspace, `.dsh-workflows/versions-${Math.random().toString(16).slice(2)}.jsonl`))
+  const outcome = await executeScript({
+    runId: 'dwfrun-versions',
+    workspace,
+    scriptPath: 'draft.dwf.ts',
+    source: compiled.js,
+    schemas: compiled.schemas,
+    manifest: compiled.manifest,
+    journal,
+    signal: new AbortController().signal,
+    args: {},
+    fetchCache: {},
+    host: {
+      ask: async () => ({ text: 'x' }),
+      emit: (event) => events.push(event),
+      notify: () => undefined,
+      readWorld: async () => undefined,
+      worldRun: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
+      publishArtifact: async ({ id, kind, content, path }) => {
+        const previous = journal.all(['artifact/publish']).filter((entry) => entry.data !== null && entry.data.id === id).length
+        const version = previous + 1
+        if (version > 16) throw new Error(`artifact「${id}」已有 16 个版本；同一 id 最多 16 版，换一个 id 或复用最新版`)
+        return { id, version, bytes: String(content ?? path ?? '').length, artifactPath: `.dsh-workflows/runs/dwfrun-versions/artifacts/${id}/v${version}/content.md` }
+      },
+    },
+  })
+  assert.equal(outcome.error, undefined, outcome.error)
+  const created = outcome.result.created
+  assert.equal(created.length, 17)
+  assert.equal(created[15], '16')
+  assert.equal(created[16], 'capped')
+})
+
+test('the artifact store refuses a 17th version and keeps the old ones', async () => {
+  const { RunFiles, ARTIFACT_VERSION_CAP } = await import('../dist/engine/store.js')
+  const files = new RunFiles(workspace, 'dwfrun-store-cap')
+  for (let version = 1; version <= ARTIFACT_VERSION_CAP; version++) {
+    const written = await files.publishMarkdown('report', version, `v${version}`)
+    assert.equal(written.artifactPath.endsWith(`/v${version}/content.md`), true)
+  }
+  await assert.rejects(() => files.publishMarkdown('report', ARTIFACT_VERSION_CAP + 1, 'x'), /16 个版本/)
+})

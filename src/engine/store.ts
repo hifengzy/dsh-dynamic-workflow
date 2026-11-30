@@ -16,6 +16,8 @@ import { resolveInside } from './world.js'
 
 export const ROOT_DIR = '.dsh-workflows'
 export const ARTIFACT_FILE_CAP = 20 * 1024 * 1024
+/** Versions kept per artifact id; the next publish is refused (D23, OQ-3). */
+export const ARTIFACT_VERSION_CAP = 16
 export const ARTIFACT_MARKDOWN_CAP = 256 * 1024
 
 export interface RunStateFile {
@@ -118,6 +120,7 @@ export class RunFiles {
   }
 
   async publishFile(workspace: string, id: string, version: number, workspacePath: string): Promise<{ bytes: number; path: string; artifactPath: string }> {
+    if (version > ARTIFACT_VERSION_CAP) throw new Error(`artifact「${id}」已有 ${ARTIFACT_VERSION_CAP} 个版本；同一 id 最多 16 版，换一个 id 或复用最新版`)
     const source = resolveInside(workspace, workspacePath)
     const info = await stat(source)
     if (!info.isFile()) throw new Error(`artifact 源不是文件：${workspacePath}`)
@@ -130,6 +133,7 @@ export class RunFiles {
   }
 
   async publishMarkdown(id: string, version: number, content: string): Promise<{ bytes: number; path: string; artifactPath: string }> {
+    if (version > ARTIFACT_VERSION_CAP) throw new Error(`artifact「${id}」已有 ${ARTIFACT_VERSION_CAP} 个版本；同一 id 最多 16 版，换一个 id 或复用最新版`)
     const bytes = Buffer.byteLength(content, 'utf8')
     if (bytes > ARTIFACT_MARKDOWN_CAP) throw new Error(`markdown 超过 256 KB 上限（${bytes} 字节）`)
     const versionDir = join(this.dir, 'artifacts', id, `v${version}`)
