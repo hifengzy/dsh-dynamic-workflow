@@ -164,10 +164,16 @@ test('the run panel renders a status pill for this session job', () => {
   assert.match(text, /动态工作流/)
   assert.match(text, /汇总/)
 
-  // A session with no run keeps a muted, clickable marker, so the panel stays discoverable.
+  // Another session still sees the watched workflow job (the native roster is shared).
   const otherSession = Panel({ sessionId: 'session-2', jobsSource: source, watchRows: () => () => undefined, observe: () => () => undefined })
   assert.equal(otherSession.type, 'button')
-  assert.match(JSON.stringify(otherSession), /待运行/)
+  assert.match(JSON.stringify(otherSession), /汇总/)
+
+  // With no workflow job anywhere, the marker stays discoverable.
+  const emptySource = { getSnapshot: () => ({ rows: {}, observed: {} }), subscribe: () => () => undefined }
+  const empty = Panel({ sessionId: 'session-3', jobsSource: emptySource, watchRows: () => () => undefined, observe: () => () => undefined })
+  assert.equal(empty.type, 'button')
+  assert.match(JSON.stringify(empty), /待运行/)
 })
 
 test('the dock marker renders even without the jobs service', () => {
