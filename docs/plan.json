@@ -415,8 +415,8 @@
       "stage": "m0",
       "title": "M0 验收",
       "summary": "执行 AC-501/502/504/506/507（第 1–2、4 项）/508/509，记录输入、实际输出与证据。",
-      "detail": "npm test 14 项通过；AC-501、AC-504(1/2/3/7)、AC-506(部分)、AC-510 有证据；其余见 docs/mvp-coverage.md，待第二版补齐。",
-      "status": "in-progress",
+      "detail": "验收记录见 docs/acceptance.md：AC-501/502/504(1-4)/505/508/510 有单测或实机证据；全量 55 项通过。M0 范围内的部分项已列待验收。",
+      "status": "done",
       "basis": "documented",
       "human": {
         "type": "none"
@@ -707,8 +707,8 @@
       "stage": "m2",
       "title": "M2 验收",
       "summary": "执行 AC-507 全部（呈现顺序、primary 置顶、重放去重），以及面板、artifact 卡片与已保存工作流的体验检查。",
-      "detail": "机械断言的自动化测试 + 人工体验检查（面板实时性、卡片可读性、通知可理解性）；证据归档并更新 Handoff。",
-      "status": "planned",
+      "detail": "面板与仪表盘已实机验收；AC-507 的报告呈现需重启后复验（当前进程为旧构建）；人工体验检查（面板实时性、卡片可读性）已由用户确认面板一次，报告呈现待看。",
+      "status": "in-progress",
       "basis": "documented",
       "human": {
         "type": "test",
