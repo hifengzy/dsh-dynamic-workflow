@@ -611,8 +611,8 @@
       "stage": "m2",
       "title": "M2 报告协议呈现",
       "summary": "结论→发现→核实→未覆盖顺序、primary 置顶、verified/unconfirmed 标签与严重度徽标。",
-      "detail": "按 UI-506 与 AC-507 实现呈现层：每条发现显示证据、状态标签与严重度；多个 artifact 时恰一个 primary 置顶。",
-      "status": "planned",
+      "detail": "通知按 UI-506 顺序呈现四段（结论/发现含证据与 status+severity/核实/未覆盖），primary 置顶；非报告形状退回 JSON。单测 2 例。",
+      "status": "done",
       "basis": "documented",
       "human": {
         "type": "none"

@@ -1079,3 +1079,62 @@ test('a long provider retry raises exactly one stall notice', async () => {
   delete process.env.DWF_PROVIDER_STALL_MS
   delete process.env.DWF_PROVIDER_RETRY_MS
 })
+
+test('a report-shaped return renders in protocol order with primary artifacts first', async () => {
+  const { renderNotice } = await import('../dist/harness.js')
+  const notice = {
+    runId: 'dwfrun-report',
+    name: '报告',
+    status: 'completed',
+    result: {
+      conclusion: '有两处一致性问题。',
+      findings: [
+        { where: 'src/a.ts:42', what: '重复定义', evidence: '读过 src/a.ts:42', status: 'verified', severity: 'high' },
+        { where: 'src/b.ts', what: '未复现', evidence: '只跑了静态检查', status: 'unconfirmed', severity: 'low' },
+      ],
+      verified: ['全量类型检查'],
+      notCovered: ['运行时行为'],
+    },
+    reportedItems: [{ id: 'x' }],
+    presets: [],
+    artifacts: [
+      { id: 'notes', kind: 'markdown', version: 1, primary: false, bytes: 10 },
+      { id: 'report', kind: 'markdown', version: 2, primary: true, bytes: 20 },
+    ],
+    scriptPath: '.dsh-workflows/drafts/x.dwf.ts',
+    finishedAt: '2026-01-01T00:00:00.000Z',
+  }
+  const text = renderNotice(notice)
+  const order = ['结论：', '发现（2 条）：', '核实了什么：', '没覆盖什么：']
+  let cursor = -1
+  for (const title of order) {
+    const at = text.indexOf(title)
+    assert.ok(at > cursor, `section ${title} out of order`)
+    cursor = at
+  }
+  assert.match(text, /1\. \[high\] \[verified\] src\/a\.ts:42 — 重复定义/)
+  assert.match(text, /证据：读过 src\/a\.ts:42/)
+  assert.match(text, /2\. \[low\] \[unconfirmed\] src\/b\.ts/)
+  const primaryAt = text.indexOf('- report')
+  const notesAt = text.indexOf('- notes')
+  assert.ok(primaryAt >= 0 && notesAt > primaryAt, 'the primary artifact must lead the block')
+  assert.match(text, /artifacts（primary 置顶）：/)
+})
+
+test('a non-report return keeps the raw JSON fallback', async () => {
+  const { renderNotice } = await import('../dist/harness.js')
+  const text = renderNotice({
+    runId: 'dwfrun-raw',
+    name: '裸返回',
+    status: 'completed',
+    result: { answer: 42 },
+    reportedItems: [],
+    presets: [],
+    artifacts: [],
+    scriptPath: 'x.dwf.ts',
+    finishedAt: '2026-01-01T00:00:00.000Z',
+  })
+  assert.match(text, /return：/)
+  assert.match(text, /"answer": 42/)
+  assert.ok(text.indexOf('结论：') === -1)
+})

@@ -383,6 +383,50 @@ export function startWorkflowJob(
   }
 }
 
+/** The recommended report shape (FR-267): conclusion → findings → verified → notCovered. */
+interface WorkflowFinding {
+  where: string
+  what: string
+  evidence: string
+  status: 'verified' | 'unconfirmed'
+  severity: 'low' | 'medium' | 'high'
+}
+interface WorkflowReport {
+  conclusion: string
+  findings: WorkflowFinding[]
+  verified: string[]
+  notCovered: string[]
+}
+
+function isWorkflowReport(value: unknown): value is WorkflowReport {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+  const report = value as Record<string, unknown>
+  return typeof report.conclusion === 'string' && Array.isArray(report.findings)
+    && Array.isArray(report.verified) && Array.isArray(report.notCovered)
+    && report.findings.every((finding) => finding !== null && typeof finding === 'object')
+}
+
+/** UI-506: the report protocol order, with each finding's evidence and tags. */
+function renderReport(report: WorkflowReport): string[] {
+  const lines: string[] = []
+  lines.push('结论：')
+  lines.push(report.conclusion.trim() === '' ? '（未填写）' : report.conclusion.trim())
+  lines.push(`发现（${report.findings.length} 条）：`)
+  report.findings.slice(0, 50).forEach((finding, index) => {
+    const status = finding.status === 'verified' ? 'verified' : 'unconfirmed'
+    const severity = finding.severity === 'high' || finding.severity === 'medium' || finding.severity === 'low' ? finding.severity : 'low'
+    lines.push(`${index + 1}. [${severity}] [${status}] ${String(finding.where ?? '')} — ${String(finding.what ?? '')}`)
+    lines.push(`   证据：${String(finding.evidence ?? '')}`)
+  })
+  lines.push('核实了什么：')
+  if (report.verified.length === 0) lines.push('- （未填写）')
+  for (const item of report.verified.slice(0, 30)) lines.push(`- ${String(item)}`)
+  lines.push('没覆盖什么：')
+  if (report.notCovered.length === 0) lines.push('- （未填写）')
+  for (const item of report.notCovered.slice(0, 30)) lines.push(`- ${String(item)}`)
+  return lines
+}
+
 /** Represent a notice as bounded text for the model and for the job result. */
 export function renderNotice(notice: RunNotice): string {
   const lines: string[] = []
@@ -391,7 +435,12 @@ export function renderNotice(notice: RunNotice): string {
   if (notice.error !== undefined) lines.push(`<error>${notice.error}</error>`)
   lines.push(`脚本：${notice.scriptPath}`)
   if (typeof notice.result !== 'undefined') {
-    lines.push(`return：\n${safeJson(notice.result, 12_000)}`)
+    if (isWorkflowReport(notice.result)) {
+      // The report protocol leads; the raw object stays in the snapshot.
+      lines.push(...renderReport(notice.result))
+    } else {
+      lines.push(`return：\n${safeJson(notice.result, 12_000)}`)
+    }
   }
   lines.push(`reported items：${notice.reportedItems.length} 条`)
   if (notice.reportedItems.length > 0) {
@@ -403,8 +452,10 @@ export function renderNotice(notice: RunNotice): string {
     for (const preset of notice.presets) lines.push(`- ${preset.id} · ${preset.kind}`)
   }
   if (notice.artifacts.length > 0) {
-    lines.push('artifacts：')
-    for (const artifact of notice.artifacts) {
+    lines.push('artifacts（primary 置顶）：')
+    // Exactly one primary leads the block (UI-506); order is stable otherwise.
+    const ordered = [...notice.artifacts].sort((a, b) => Number(b.primary === true) - Number(a.primary === true))
+    for (const artifact of ordered) {
       lines.push(
         `- ${artifact.id} · ${artifact.kind} · v${artifact.version}${artifact.primary ? ' · primary' : ''} · ${formatBytes(artifact.bytes)}${artifact.path !== undefined ? ` · ${artifact.path}` : ''}`,
       )
