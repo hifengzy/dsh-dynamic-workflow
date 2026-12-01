@@ -1326,3 +1326,72 @@ test('resubmitting the same hole body is refused as fill_unchanged', async () =>
   await tools.get('stop_workflow_run').execute({ run_id: runId, reason: 'user' }, exec)
   await waitFor(tools, runId, exec)
 })
+
+test('a changed ask invalidates every ask after it, even with identical text', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-amend-downstream-'))
+  const { ctx, tools, activated } = fakeContext(workspace)
+  const { agent } = makeAgent()
+  const exec = { agent, signal: new AbortController().signal }
+  apply(ctx, CONFIG)
+  await loadContract(tools, exec)
+
+  const seed = `
+const PASS = 96;
+phase("检查");
+const reviewer = agent("评审员");
+const first = await reviewer.ask(\`阈值 \${PASS}：检查 A\`);
+const second = await reviewer.ask("汇报结论");
+return { first, second };
+`
+  const prepared = await tools.get('create_workflow').execute({ script: seed, name: '下游失效' }, exec)
+  const payload = JSON.parse(prepared.data)
+  const approved = await tools.get('confirm_workflow').execute({ confirmation_id: payload.confirmationId, approve: true }, exec)
+  const oldRunId = /run id：(\S+)/.exec(approved.text)?.[1]
+  const before = await waitFor(tools, oldRunId, exec)
+  assert.equal(before.status, 'completed')
+  assert.equal(activated.length, 2)
+
+  const revised = seed.replace('const PASS = 96;', 'const PASS = 94;')
+  const amended = await tools.get('amend_workflow').execute({ run_id: oldRunId, script: revised }, exec)
+  assert.equal(amended.ok, true, amended.text)
+  const newRunId = /新 run id：(\S+?)(（|\n)/.exec(amended.text)?.[1]
+  const successor = await waitFor(tools, newRunId, exec)
+  assert.equal(successor.status, 'completed', successor.error)
+  // The first ask changed, so the second must run live too: four activations.
+  assert.equal(activated.length, 4, 'the downstream ask must not replay after a changed ask')
+  assert.notEqual(successor.result.first, before.result.first)
+  assert.notEqual(successor.result.second, before.result.second)
+})
+
+test('an amend that leaves every ask unchanged replays them all from cache', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-amend-cache-hit-'))
+  const { ctx, tools, activated } = fakeContext(workspace)
+  const { agent } = makeAgent()
+  const exec = { agent, signal: new AbortController().signal }
+  apply(ctx, CONFIG)
+  await loadContract(tools, exec)
+
+  const seed = `
+const UNUSED = 1;
+phase("检查");
+const reviewer = agent("评审员");
+const first = await reviewer.ask("问题一");
+const second = await reviewer.ask("问题二");
+return { first, second };
+`
+  const prepared = await tools.get('create_workflow').execute({ script: seed, name: '全命中' }, exec)
+  const payload = JSON.parse(prepared.data)
+  const approved = await tools.get('confirm_workflow').execute({ confirmation_id: payload.confirmationId, approve: true }, exec)
+  const oldRunId = /run id：(\S+)/.exec(approved.text)?.[1]
+  const before = await waitFor(tools, oldRunId, exec)
+  assert.equal(before.status, 'completed')
+  assert.equal(activated.length, 2)
+
+  const amended = await tools.get('amend_workflow').execute({ run_id: oldRunId, script: seed.replace('UNUSED = 1', 'UNUSED = 2') }, exec)
+  assert.equal(amended.ok, true, amended.text)
+  const newRunId = /新 run id：(\S+?)(（|\n)/.exec(amended.text)?.[1]
+  const successor = await waitFor(tools, newRunId, exec)
+  assert.equal(successor.status, 'completed', successor.error)
+  assert.equal(activated.length, 2, 'both asks must replay from the imported cache')
+  assert.deepEqual(successor.result, before.result)
+})

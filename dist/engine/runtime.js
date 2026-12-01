@@ -101,10 +101,15 @@ export async function executeScript(input) {
         const hash = createHash('sha256').update(text).digest('hex');
         if (key !== undefined) {
             const cached = journal.take('ask/result', key, takeOptions());
-            if (cached !== undefined && cached.data.hash === hash) {
-                if (cached.data.structured !== undefined)
-                    return Promise.resolve(structuredClone(cached.data.structured));
-                return Promise.resolve(cached.data.text);
+            if (cached !== undefined) {
+                if (cached.data.hash === hash) {
+                    if (cached.data.structured !== undefined)
+                        return Promise.resolve(structuredClone(cached.data.structured));
+                    return Promise.resolve(cached.data.text);
+                }
+                // The ask text changed, so the revision may take a different path from
+                // here on: every later ask must run live too (AC-503 operation two).
+                cacheOpen = false;
             }
         }
         const persona = personas.get(state);
