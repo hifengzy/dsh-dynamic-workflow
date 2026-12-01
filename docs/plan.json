@@ -361,8 +361,8 @@
       "stage": "m0",
       "title": "报告协议",
       "summary": "四字段 return 形状检查与透传、呈现顺序、primary artifact、report 随到随发。",
-      "detail": "通知携带 return + 全部 reported items + artifact 清单（id/kind/version/primary/bytes）；四段式呈现由作者合约与主 agent 承担，未做宿主侧渲染。",
-      "status": "in-progress",
+      "detail": "通知携带 return + 全部 reported items + artifact 清单；宿主侧四段式呈现（结论→发现含证据/status/severity→核实→未覆盖）与 primary 置顶已实现（UI-506、D24），实机复验 dwfrun-9ea26a7cc395。",
+      "status": "done",
       "basis": "documented",
       "human": {
         "type": "none"
@@ -438,7 +438,7 @@
       "stage": "m1",
       "title": "M1 完整静态编译器与 analyzer",
       "summary": "phase 覆盖与 marker、literal 检查、artifact id/preset、hole 规则、facade 可调用与模型声明检查。",
-      "detail": "已实现 9001–9015 全量规则（别名、禁用 API、确定性、phase 标记、world.run 命令字面量、artifact id/kind/primary、report tag/JSON、preset 顶层、hole 规则）与数据流箭头。FR-218（每阶段至少一 ask/world.run）暂不强制，见 D22。",
+      "detail": "已实现 9001–9015 与数据流箭头。未实现：9011（补洞体引入运行未携带的模型）、9012 的「体不读其后声明」、FR-218 的强制（D22）。",
       "status": "planned",
       "basis": "documented",
       "human": {

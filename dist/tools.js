@@ -593,6 +593,8 @@ export function registerWorkflowTools(ctx, config, service, escalations, authori
                 ...(args.script !== undefined ? { script: args.script } : {}),
                 ...(args.path !== undefined ? { path: args.path } : {}),
             });
+            if (result.status === 'fill_unchanged')
+                return { ok: false, text: result.message };
             if (result.status === 'compile_failed') {
                 return { ok: false, text: formatDiagnostics(result.diagnostics, result.fillPath, '补洞体编译失败，**未拼接任何内容**；洞仍在等待。') };
             }

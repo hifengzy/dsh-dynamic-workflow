@@ -11,7 +11,7 @@
 | AC-501 编译诊断样例 | 通过（单测） | `reports diagnostics with user-facing line numbers and the draft file`；`amending with identical path bytes is rejected as script_unchanged`；`authoring gate, compile diagnostics, confirmation and background run` | `npm test` |
 | AC-502 确认窗内容清单 | 通过（单测 + 实机） | 单测：`compiles a facade-valid script…`、`phase edges come from data flow…`。实机（2026-12-01，`dwfcfm-769c609f9f39` → `dwfrun-26d30f9f13d8`）：4 节点 `[量基线]→[找改进]→[复测 ⟲]→[出报告]`、箭头 `量基线 → 找改进；找改进 → 复测；复测 → 出报告`、命令集 `echo, pwd`、并发上限 5、artifact `report(markdown, primary), metrics1(metrics)`、脚本全文含 `const base = await world.run(...)` | `/workflow` 任一脚本 → 看确认卡片 |
 | AC-503 缓存命中与失效 | 部分（单测） | `amend imports unchanged asks from the predecessor and runs the changed one live`、`the imported cache closes after a live world.run in the revision` | 需按 AC-503 操作二/三逐条跑（插值失效、世界写后转活跑） |
-| AC-504 补洞全流程 | 部分（单测） | `a run stops at an unfilled hole and reports the site`、`fill_workflow_hole grows the script, keeps the run id and replays settled asks`、`a compiled body failure keeps the hole waiting`、`splices a hole body into the effective script` | 1/2/3/4 有证据；9011（body 引入新模型）与循环内同名 hole 逐轮执行未单独断言 |
+| AC-504 补洞全流程 | 部分（单测） | `a run stops at an unfilled hole and reports the site`、`fill_workflow_hole grows the script, keeps the run id and replays settled asks`、`a compiled body failure keeps the hole waiting`、`resubmitting the same hole body is refused as fill_unchanged`、`splices a hole body into the effective script` | 1–5 有证据；6（9011 补洞体引入新模型）与 7（循环内同名 hole 逐轮执行）未实现/未断言 |
 | AC-505 amend 增量 | 通过（单测） | `amend imports …`、`amend diagnostics leave the predecessor untouched`、`a settings-only amend retunes a live run in place` | `npm test` |
 | AC-506 状态机各态 | 部分（单测） | completed/errored/stopped:user/superseded/stopped:provider 有测试；`stopped:model`、`stopped:interrupted` 未单独构造 | 逐态构造脚本 + stop/重启进程 |
 | AC-507 报告协议 | 通过（单测 + 实机复验） | 单测：四段顺序 + primary 置顶、非报告返回兜底。实机复验（2026-12-01，`dwfcfm-c866a38595f8` → `dwfrun-9ea26a7cc395`）：通知依次出现 `结论：` / `发现（1 条）：` / `核实了什么：` / `没覆盖什么：`，artifacts 段 `report`（primary）排在 `notes` 之前。第 4/5 项（停止通知打捞、resume 去重）由 reported items 块与 journal 去重间接覆盖，未单独断言 | 重启后跑报告脚本，或看 `docs/acceptance.md` 记录 |
@@ -31,7 +31,7 @@
 有两条证据：① 同名 ask 字节未变 → 缓存；改一条 → 只活跑改动的那条（`from` 计数）；② 修订后的首个 live `world.run` 关闭缓存（比 PRD 更保守，见 D15）。操作二（插值失效与下游失效）与操作三的「曾读过世界的子代理转活跑」未逐条断言。
 
 ### AC-504
-1/2/4 有测试；3（类型不符的诊断锚点）在 `a compiled body failure keeps the hole waiting` 中覆盖；5（`hole_not_waiting`）由 service 返回错误，未单独断言；6（9011）与 7（循环内同名 hole）未做。
+1/2/3/4 有测试（4 为 `fill_unchanged`）；5（`hole_not_waiting`）由 service 返回错误、未单独断言；6（9011 补洞体引入新模型）与 7（循环内同名 hole 逐轮执行）未实现/未断言。
 
 ### AC-506
 | 态 | 证据 |

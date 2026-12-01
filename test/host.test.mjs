@@ -1283,3 +1283,46 @@ test('running a saved workflow does not need the authoring contract', async () =
     /作者合约未加载/,
   )
 })
+
+test('resubmitting the same hole body is refused as fill_unchanged', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-fill-unchanged-'))
+  const fake = fakeContext(workspace)
+  const { ctx, tools } = fake
+  const { agent } = makeAgent()
+  const exec = { agent, signal: new AbortController().signal }
+  apply(ctx, CONFIG)
+  await loadContract(tools, exec)
+
+  const prepared = await tools.get('create_workflow').execute(
+    {
+      name: '补洞不变',
+      script: 'interface Plan { steps: string[] }\nphase("盘点");\nconst survey = 1;\nconst plan = await hole<Plan>("决定步骤", `盘点：${survey}`);\nreturn plan;',
+    },
+    exec,
+  )
+  const payload = JSON.parse(prepared.data)
+  const approved = await tools.get('confirm_workflow').execute({ confirmation_id: payload.confirmationId, approve: true }, exec)
+  const runId = /run id：(\S+)/.exec(approved.text)?.[1]
+  let pending
+  for (let attempt = 0; attempt < 60; attempt++) {
+    const snapshot = await tools.get('get_workflow_run').execute({ run_id: runId }, exec)
+    const data = JSON.parse(snapshot.data)
+    if (Array.isArray(data.pendingHoles) && data.pendingHoles.length > 0) {
+      pending = data.pendingHoles[0]
+      break
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  assert.ok(pending !== undefined, 'the run must wait on a hole')
+  const holeId = pending.holeId
+
+  // A body that fails to compile stays waiting; the same bytes again is refused.
+  const bad = await tools.get('fill_workflow_hole').execute({ run_id: runId, hole_id: holeId, script: 'const broken: number = "x";' }, exec)
+  assert.equal(bad.ok, false)
+  assert.match(bad.text, /补洞体编译失败/)
+  const again = await tools.get('fill_workflow_hole').execute({ run_id: runId, hole_id: holeId, script: 'const broken: number = "x";' }, exec)
+  assert.equal(again.ok, false)
+  assert.match(again.text, /fill_unchanged/)
+  await tools.get('stop_workflow_run').execute({ run_id: runId, reason: 'user' }, exec)
+  await waitFor(tools, runId, exec)
+})

@@ -470,6 +470,16 @@ export class WorkflowService {
         if ((input.script === undefined) === (input.path === undefined))
             throw new Error('script 与 path 必须恰好传一个');
         const body = input.script ?? (await readFile(resolveInside(record.workspace, String(input.path)), 'utf8'));
+        // AC-504.4: re-submitting byte-identical body after a failed attempt is a
+        // no-op, not a second compile of the same file.
+        record.fillAttempts = record.fillAttempts ?? new Map();
+        if (record.fillAttempts.get(pending.holeId) === body) {
+            return {
+                status: 'fill_unchanged',
+                message: `fill_unchanged：这次补洞体与上一次提交字节相同；洞仍在等待，改一处再提交。`,
+            };
+        }
+        record.fillAttempts.set(pending.holeId, body);
         const decl = record.state.manifest.holes.find((h) => h.name === pending.name);
         if (decl === undefined)
             throw new Error(`找不到洞「${pending.name}」在脚本中的位置`);
