@@ -7,12 +7,16 @@
 ## 1. 安装与启用
 
 ```bash
-# 在插件管理里安装本地目录（profile 依赖写成 link:）
+# 从 npm 安装（公开包，首次发布会经过 npm 的新包审核）
+plugin_manager install_bundle  target=dsh-dynamic-workflow
+plugin_manager set_plugin      target=include:dynamic-workflow  enabled=true
+
+# 或从本地目录安装（profile 依赖写成 link:）
 plugin_manager install_bundle  target=/Users/fengzy/workspace/github/dynamic-workflow
 plugin_manager set_plugin      target=include:dynamic-workflow  enabled=true
 ```
 
-- 入口 id：`include:dynamic-workflow`；包名：`dsh-dynamic-workflow`。
+- 入口 id：`include:dynamic-workflow`；包名：`dsh-dynamic-workflow`（2026-12-02 由 `dsh-plugin-dynamic-workflow` 更名；GitHub 仓库 `hifengzy/dsh-dynamic-workflow`，tag `v0.1.0`）。
 - 卸载：`set_plugin enabled=false` 或 `remove_bundle`；`~/.dsh/workflows/` 下的全局保存工作流不会被删除。
 - 客户端 bundle 改动后需要**重启 App**（本 profile 的 HMR 通道 `9230` 在非 dev 模式不可用）；Host 侧改动可用 `set_plugin` 关/开。
 
