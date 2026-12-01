@@ -57,6 +57,12 @@
 - `ContextLimit`：唯一可被脚本捕获的模型侧错误。
 - 证据：`test/host.test.mjs` 四条用例；未用真实 provider 桩跑 AC-509(1)，也未验证「自适应降低扇出」。
 
+## 交付状态（2026-12-01）
+
+- v0.1.0 交付范围已由用户确认：功能清单见 [delivery.md](delivery.md) 第 3 节；部分/待外部条件项接受为已知限制（同文件第 5 节）。
+- 机械检查：`tsc --noEmit` 通过、55/55 测试、`npm pack` 61 文件、工作树干净、profile 已启用。
+- 后续版本建议：AC-503 操作二/三的缓存断言（成本最低）、真实 provider 桩跑 AC-509、跨 provider 的 amend 确认（FR-329.3）、子进程沙箱加固。
+
 ## 下一步
 
 1. M0 剩余项收口：escalation（子代理提问/应答）、provider 确定性错误分类为 `stopped/provider`、`superseded` 路径；面板与 `/workflow` 的用户侧验收已完成。<!-- task:m0-acceptance -->

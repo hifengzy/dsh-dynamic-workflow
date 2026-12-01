@@ -733,8 +733,8 @@
       "stage": "delivery",
       "title": "全量验收与交付确认",
       "summary": "逐条执行 AC-501–AC-510，核对范围内行为、排除项与证据，确认交付范围。",
-      "detail": "交付清单 docs/delivery.md 已成稿：安装/启用、五分钟验收、功能清单、验收摘要与 6 条已知限制；机械检查（tsc/55 测试/pack/工作树/profile 启用）通过。剩余：由用户确认「5 项待验收是否接受为遗留」，确认后转 done。",
-      "status": "in-progress",
+      "detail": "v0.1.0 交付范围经用户确认（2026-12-01）：AC-501/502/504(1-4)/505/507/508/510 通过；AC-503 部分、AC-506 部分、AC-509 部分与两项外部条件项接受为已知限制。交付清单 docs/delivery.md；机械检查 tsc/55 测试/pack/工作树/profile 全通过。",
+      "status": "done",
       "basis": "documented",
       "human": {
         "type": "approve",
