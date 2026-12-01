@@ -34,6 +34,11 @@
 - 关键坑：客户端 `ctx.get('jobs')` 返回 undefined（未声明服务不注入），必须 `ctx.inject(['jobs'], cb)`；`sidebarRight` 同理；客户端 bundle 改动后需重启 App（HMR 的 9230 通道在非 dev 模式不可用）。
 - artifact 行带**存储副本**路径（`.dsh-workflows/runs/<id>/artifacts/<id>/v<N>/…`），「打开」经 `ctx.sidebarRight.openResource('dsh-resource://file/session/<sessionId>/<path>')` 复用原生预览；另有「复制路径」。
 
+## 报告协议实机复验（2026-12-01）
+
+- `dwfrun-9ea26a7cc395`（`dwfcfm-c866a38595f8`）：完成通知依次出现「结论：／发现（1 条）：／核实了什么：／没覆盖什么：」，findings 渲染为 `[low] [verified] README.md:1 — 示例发现` + 证据行；artifacts 段 `report`（primary）在 `notes` 之前。失败尝试（旧构建）为 `dwfrun-26d30f9f13d8`，重启后复验通过。
+- 观察：含真实子代理调用的 run 可能超过 25 秒，验收脚本应用等待式收集而非固定 sleep。
+
 ## 跨会话运行管理（单测验证）
 
 - run 的 `state.json` 持久化 `ownerSession`；`amend_workflow` / `resume_workflow_run` / `fill_workflow_hole` 按 D25 判定：他会话运行中 → 拒绝（FR-330）；他会话已停/已完成 → 问题卡片确认；用户手动停的 run → 同会话也确认；本会话自有 → 免窗（FR-328）。`stop_workflow_run` 不设门槛。

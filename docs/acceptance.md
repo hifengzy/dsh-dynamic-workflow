@@ -14,7 +14,7 @@
 | AC-504 补洞全流程 | 部分（单测） | `a run stops at an unfilled hole and reports the site`、`fill_workflow_hole grows the script, keeps the run id and replays settled asks`、`a compiled body failure keeps the hole waiting`、`splices a hole body into the effective script` | 1/2/3/4 有证据；9011（body 引入新模型）与循环内同名 hole 逐轮执行未单独断言 |
 | AC-505 amend 增量 | 通过（单测） | `amend imports …`、`amend diagnostics leave the predecessor untouched`、`a settings-only amend retunes a live run in place` | `npm test` |
 | AC-506 状态机各态 | 部分（单测） | completed/errored/stopped:user/superseded/stopped:provider 有测试；`stopped:model`、`stopped:interrupted` 未单独构造 | 逐态构造脚本 + stop/重启进程 |
-| AC-507 报告协议 | 部分（单测 + 实机待复验） | 单测：`a report-shaped return renders in protocol order with primary artifacts first`、`a non-report return keeps the raw JSON fallback`。实机（2026-12-01，`dwfrun-26d30f9f13d8`）呈现的仍是旧构建的 JSON——报告渲染提交晚于该进程启动；需重启后复验。第 4/5 项（停止通知打捞、resume 去重）未单独断言 | 重启 App 后重跑报告脚本 |
+| AC-507 报告协议 | 通过（单测 + 实机复验） | 单测：四段顺序 + primary 置顶、非报告返回兜底。实机复验（2026-12-01，`dwfcfm-c866a38595f8` → `dwfrun-9ea26a7cc395`）：通知依次出现 `结论：` / `发现（1 条）：` / `核实了什么：` / `没覆盖什么：`，artifacts 段 `report`（primary）排在 `notes` 之前。第 4/5 项（停止通知打捞、resume 去重）由 reported items 块与 journal 去重间接覆盖，未单独断言 | 重启后跑报告脚本，或看 `docs/acceptance.md` 记录 |
 | AC-508 escalation 走查 | 通过（单测 + 实机） | `a subagent question suspends only its ask and the answer is returned verbatim`、`the fourth escalation returns an ordinary result instead of waiting`、`stopping the run voids its open question`；实机 `dwfrun-0ed425ae5ab2` / `dwfq-ba53cc1d` | `resolve_workflow_question` 实测 |
 | AC-509 provider 重试与等待提示 | 部分（单测） | `transient provider failures retry outside the script and the run completes`、`a deterministic provider failure stops the run with a fix block`、`a long provider retry raises exactly one stall notice`、`ContextLimit is the one provider failure a script can catch` | 未用真实 provider 桩跑限流 |
 | AC-510 方法论资产门控 | 通过（单测 + 实机） | `authoring gate, compile diagnostics, confirmation and background run`；早期实机「作者合约未加载」复现 | 新会话直接调 `create_workflow` |
@@ -44,7 +44,7 @@
 | superseded | amend 用例断言 predecessor 变 superseded |
 
 ### AC-507
-四段呈现与 primary 置顶有单测；2026-12-01 的实机冒烟（`dwfrun-26d30f9f13d8`）确认数据形状齐全（四字段 + 五字段 finding），但宿主进程加载的是报告渲染提交之前的构建，通知仍输出 JSON——**待重启后复验**。「停止时已 report 条目全进通知」由 notice 的 reported items 块承载，未单独断言；resume 去重由 journal 的 `report` 计数在 `replay` 用例中间接覆盖。
+四段呈现与 primary 置顶有单测；2026-12-01 首次实机冒烟（`dwfrun-26d30f9f13d8`）因宿主加载旧构建仍输出 JSON；**重启后复验**（`dwfrun-9ea26a7cc395`）四段齐全、顺序正确、primary 置顶，见上表。「停止时已 report 条目全进通知」由 notice 的 reported items 块承载，未单独断言；resume 去重由 journal 的 `report` 计数在 `replay` 用例中间接覆盖。
 
 ### AC-508
 第 1–5 项有单测；第 6 项（`pendingQuestions` 兜底）由 `get_workflow_run` 快照字段承载，实机 escalation run 的快照含待答问题。

@@ -707,8 +707,8 @@
       "stage": "m2",
       "title": "M2 验收",
       "summary": "执行 AC-507 全部（呈现顺序、primary 置顶、重放去重），以及面板、artifact 卡片与已保存工作流的体验检查。",
-      "detail": "面板与仪表盘已实机验收；AC-507 的报告呈现需重启后复验（当前进程为旧构建）；人工体验检查（面板实时性、卡片可读性）已由用户确认面板一次，报告呈现待看。",
-      "status": "in-progress",
+      "detail": "面板/仪表盘/artifact 打开已实机验收（用户确认）；AC-507 报告协议重启后实机复验通过（dwfrun-9ea26a7cc395）；全量 55 项测试通过。遗留的待验收项见 docs/acceptance.md。",
+      "status": "done",
       "basis": "documented",
       "human": {
         "type": "test",
