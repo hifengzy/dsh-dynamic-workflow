@@ -1472,3 +1472,76 @@ return plan;
   await tools.get('stop_workflow_run').execute({ run_id: runId, reason: 'user' }, exec)
   await waitFor(tools, runId, exec)
 })
+
+test('amending an errored run fixes it under a new run id and supersedes the failure', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-amend-errored-'))
+  const { ctx, tools } = fakeContext(workspace)
+  const { agent } = makeAgent()
+  const exec = { agent, signal: new AbortController().signal }
+  apply(ctx, CONFIG)
+  await loadContract(tools, exec)
+
+  const broken = `
+phase("坏掉");
+const items: number[] = [];
+const x = items[5].toFixed(2);
+return { x };
+`
+  const prepared = await tools.get('create_workflow').execute({ script: broken, name: '坏 run' }, exec)
+  const payload = JSON.parse(prepared.data)
+  const approved = await tools.get('confirm_workflow').execute({ confirmation_id: payload.confirmationId, approve: true }, exec)
+  const oldRunId = /run id：(\S+)/.exec(approved.text)?.[1]
+  const failed = await waitFor(tools, oldRunId, exec)
+  assert.equal(failed.status, 'errored')
+
+  // Editing the draft file and amending with the same path is the documented repair.
+  const draftPath = failed.scriptPath
+  const fixed = `
+phase("修好");
+const x = "1.00";
+return { x };
+`
+  const { writeFile } = await import('node:fs/promises')
+  await writeFile(join(workspace, draftPath), fixed, 'utf8')
+  const amended = await tools.get('amend_workflow').execute({ run_id: oldRunId, path: draftPath }, exec)
+  assert.equal(amended.ok, true, amended.text)
+  assert.match(amended.text, /已修订并重启/)
+  const newRunId = /新 run id：(\S+?)(（|\n)/.exec(amended.text)?.[1]
+  const successor = await waitFor(tools, newRunId, exec)
+  assert.equal(successor.status, 'completed', successor.error)
+  assert.deepEqual(successor.result, { x: '1.00' })
+  const predecessor = await waitFor(tools, oldRunId, exec, () => true)
+  assert.equal(predecessor.status, 'superseded')
+})
+
+test('amending a running run stops and supersedes it in one call', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-amend-running-'))
+  const fake = fakeContext(workspace, { holdAsk: true })
+  const { ctx, tools } = fake
+  const { agent } = makeAgent()
+  const exec = { agent, signal: new AbortController().signal }
+  apply(ctx, CONFIG)
+  await loadContract(tools, exec)
+
+  const seed = `
+phase("问");
+const a = agent("甲");
+return { v: await a.ask("问题") };
+`
+  const prepared = await tools.get('create_workflow').execute({ script: seed, name: '运行中修订' }, exec)
+  const payload = JSON.parse(prepared.data)
+  const approved = await tools.get('confirm_workflow').execute({ confirmation_id: payload.confirmationId, approve: true }, exec)
+  const oldRunId = /run id：(\S+)/.exec(approved.text)?.[1]
+  const running = await waitFor(tools, oldRunId, exec, (snapshot) => snapshot.status === 'running')
+  assert.equal(running.status, 'running')
+
+  const amended = await tools.get('amend_workflow').execute({ run_id: oldRunId, script: 'phase("直接");\nreturn { v: "fast" };' }, exec)
+  assert.equal(amended.ok, true, amended.text)
+  const newRunId = /新 run id：(\S+?)(（|\n)/.exec(amended.text)?.[1]
+  const successor = await waitFor(tools, newRunId, exec)
+  assert.equal(successor.status, 'completed', successor.error)
+  assert.deepEqual(successor.result, { v: 'fast' })
+  const predecessor = await waitFor(tools, oldRunId, exec, () => true)
+  assert.equal(predecessor.status, 'superseded')
+  fake.releaseAll()
+})

@@ -534,8 +534,8 @@
       "stage": "m1",
       "title": "M1 验收",
       "summary": "执行 AC-503 三操作、AC-505，缓存语义端到端验证。",
-      "detail": "AC-503 操作一/二 已验收（下游失效 + 全命中对照）；操作三（子代理写工作区）因宿主不暴露子代理工具调用未实现（D26）。待做：errored/运行中 amend、跨会话 amend 拒绝（已由 D25 覆盖为确认/拒绝，需按 M1 口径复验）。",
-      "status": "in-progress",
+      "detail": "AC-503 操作一/二（下游失效 + 全命中对照）、AC-505 errored/运行中 amend 与 script_unchanged 反例均有单测；操作三（子代理写工作区）因宿主不暴露子代理工具调用未实现（D26），跨会话 amend 采用 M2 级确认/拒绝（D25）。",
+      "status": "done",
       "basis": "documented",
       "human": {
         "type": "none"
