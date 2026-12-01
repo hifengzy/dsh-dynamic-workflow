@@ -24,7 +24,7 @@
 | FR-1.14 报告协议 | ◐ | 通知携带 return + 条目 + artifact 清单；四段式呈现由作者合约与主 agent 负责 |
 | FR-1.15 escalation | ✔ | 子代理工具 `escalate_workflow_question`；单点挂起、无超时、答复逐字、每 ask 三次上限；快照 `pendingQuestions` 兜底 |
 | FR-1.16 persona 冻结 | ✔ | 创建时冻结并叠加进每次 ask 的提示 |
-| FR-1.17 run 拥有权/确认豁免 | ✗ | 单会话 MVP，未实现跨会话规则 |
+| FR-1.17 run 拥有权/确认豁免 | ✔ | `ownerSession` 落盘；本会话自有 run 免窗（FR-328），他会话运行中拒绝（FR-330），他会话已停/已完成与用户手动停的 run 强制确认（FR-329，D25） |
 | FR-1.18 作者合约门控 | ✔ | `authoringGate` 可关；`saved` 源不存在故无豁免分支 |
 | FR-1.19 补洞同 run、草稿改写生效脚本 | ✔ | run id/journal 不变，重启重放 |
 | FR-1.20 终态四值 | ✔ | 另有 `stopReason` 四值 |
@@ -77,7 +77,7 @@
 | UI-301 确认窗内容 | ✔ | 问题卡片（dialog）或对话载荷（chat） |
 | FR-309 批准即后台 | ✔ | job + 通知 |
 | FR-310–316 CreateWorkflow | ◐ | `saved` 源、`ListModels` 未实现 |
-| FR-317–330 AmendWorkflow | ◐ | 打停+导入+重启、新 id、superseded 无通知、`script_unchanged`、原地调参、诊断无副作用均已实现；跨会话/跨 provider 的强制确认窗与「在飞 ask 从中断处续起」未做 |
+| FR-317–330 AmendWorkflow | ◐ | 打停+导入+重启、新 id、superseded 无通知、`script_unchanged`、原地调参、诊断无副作用、跨会话强制确认均已实现；跨 provider 的强制确认与「在飞 ask 从中断处续起」未做 |
 | FR-331–337 FillWorkflowHole | ◐ | 体内诊断锚到 fill 文件；fill_unchanged 未做 |
 | FR-338–342 SaveWorkflow | ✔ | 元数据块 + 脚本正文；保存前编译；同名覆盖；`script_path` 丢弃旧元数据；args 声明与默认值闭环 |
 | FR-343–346 EvalWorkflowSnippet | ✔ | 子集 facade（无 agent/report/artifact/hole/phase）、同步返回、不落盘；`world.run` 需用户同意；256KB 返回上限与墙钟上限 |
