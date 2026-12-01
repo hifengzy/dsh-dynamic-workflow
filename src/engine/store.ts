@@ -32,6 +32,8 @@ export interface RunStateFile {
   resumedFrom?: string
   maxConcurrency: number
   subagentModel?: string
+  /** Session that started the run; cross-session operations need confirmation (FR-329). */
+  ownerSession?: string
   args: Record<string, unknown>
   /** Effective TypeScript script (the draft's content). */
   scriptText: string

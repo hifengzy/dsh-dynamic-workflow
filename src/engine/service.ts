@@ -43,6 +43,13 @@ import type {
 } from './types.js'
 import { resolveInside, toWorkspacePath } from './world.js'
 
+/** The session id behind an owner agent (hosts expose `session.id`). */
+export function ownerSessionId(owner: unknown): string | undefined {
+  const session = (owner as { session?: { id?: unknown } } | undefined)?.session
+  const id = session?.id
+  return typeof id === 'string' ? id : undefined
+}
+
 export interface HostAdapter {
   ask(owner: unknown, request: AskRequest): Promise<AskResponse>
   notify(owner: unknown, notice: RunNotice): void
@@ -224,6 +231,8 @@ export class WorkflowService {
       manifest: compiled.manifest,
     }
     if (input.subagentModel !== undefined) state.subagentModel = input.subagentModel
+    const ownerSession = ownerSessionId(input.owner)
+    if (ownerSession !== undefined) state.ownerSession = ownerSession
 
     const record: Omit<RunRecord, 'execution'> = {
       workspace,
@@ -461,6 +470,8 @@ export class WorkflowService {
       snapshot.artifacts = [...live.artifacts]
       snapshot.presets = [...live.presets.entries()].map(([id, preset]) => ({ id, kind: preset.kind, primary: false }))
       snapshot.pendingQuestions = this.questionsFor(live.state.runId)
+      const liveOwner = ownerSessionId(live.owner) ?? live.state.ownerSession
+      if (liveOwner !== undefined) snapshot.ownerSession = liveOwner
       if (live.providerWaiting !== undefined) snapshot.providerWaiting = { since: live.providerWaiting.since, ...(live.providerWaiting.detail !== undefined ? { detail: live.providerWaiting.detail } : {}) }
       if (live.errorBlock !== undefined) snapshot.errorBlock = live.errorBlock
       if (live.currentPhase !== undefined) snapshot.currentPhase = live.currentPhase
@@ -481,6 +492,14 @@ export class WorkflowService {
       if (snapshot !== undefined) out.push(snapshot)
     }
     return out.sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1))
+  }
+
+  /** Session that owns a run, live or from disk (FR-329/330). */
+  async ownerSessionOf(workspace: string, runId: string): Promise<string | undefined> {
+    const live = this.runs.get(runId)
+    if (live !== undefined) return ownerSessionId(live.owner) ?? live.state.ownerSession
+    const state = await new RunFiles(workspace, runId).readState()
+    return state?.ownerSession
   }
 
   get(runId: string): RunRecord | undefined {
@@ -756,6 +775,8 @@ export class WorkflowService {
     }
     const nextModel = input.subagentModel !== undefined ? model : old.state.subagentModel
     if (nextModel !== undefined && nextModel !== '') state.subagentModel = nextModel
+    const amendOwnerSession = ownerSessionId(input.owner) ?? old.state.ownerSession
+    if (amendOwnerSession !== undefined) state.ownerSession = amendOwnerSession
 
     const record: RunRecord = {
       workspace,

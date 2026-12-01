@@ -34,6 +34,12 @@
 - 关键坑：客户端 `ctx.get('jobs')` 返回 undefined（未声明服务不注入），必须 `ctx.inject(['jobs'], cb)`；`sidebarRight` 同理；客户端 bundle 改动后需重启 App（HMR 的 9230 通道在非 dev 模式不可用）。
 - artifact 行带**存储副本**路径（`.dsh-workflows/runs/<id>/artifacts/<id>/v<N>/…`），「打开」经 `ctx.sidebarRight.openResource('dsh-resource://file/session/<sessionId>/<path>')` 复用原生预览；另有「复制路径」。
 
+## 跨会话运行管理（单测验证）
+
+- run 的 `state.json` 持久化 `ownerSession`；`amend_workflow` / `resume_workflow_run` / `fill_workflow_hole` 按 D25 判定：他会话运行中 → 拒绝（FR-330）；他会话已停/已完成 → 问题卡片确认；用户手动停的 run → 同会话也确认；本会话自有 → 免窗（FR-328）。`stop_workflow_run` 不设门槛。
+- 确认卡不可用（子代理/headless）时拒绝并指引回属主会话；`get_workflow_run` / `list_workflow_runs` 的快照带 `ownerSession`。
+- 证据：`test/host.test.mjs` 三条用例（运行中拒绝、停止后确认、用户停的确认）。
+
 ## 阶段箭头（单测验证）
 
 - 确认窗的箭头改为**数据流推断**：绑定 ask/world.run 结果的变量记住产出 phase，后续 phase 读到它就连边；无任何数据流边时退回源码顺序。样例：三阶段脚本（取数/独立/汇总）只得到 `取数 → 汇总` 一条边，独立阶段不连线。

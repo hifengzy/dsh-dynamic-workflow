@@ -661,8 +661,8 @@
       "stage": "m2",
       "title": "M2 运行管理与跨会话操作",
       "summary": "GetWorkflowRun 快照、ListWorkflowRuns 枚举、workflows hub、跨会话 amend/fill 确认窗。",
-      "detail": "快照暴露 scriptPath、pendingQuestions、等待中的 holes；枚举含其他会话的 run；跨会话操作走强制确认。",
-      "status": "planned",
+      "detail": "快照暴露 scriptPath/pendingQuestions/pendingHoles/ownerSession；run 枚举含其他会话；跨会话 amend/resume/fill 按 FR-328–330 强制确认或拒绝（D25）；stop 不设门槛。单测 3 例。",
+      "status": "done",
       "basis": "documented",
       "human": {
         "type": "none"

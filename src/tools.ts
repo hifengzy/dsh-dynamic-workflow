@@ -117,6 +117,41 @@ function jsonParam<T>(value: unknown): T | undefined {
   return value as T
 }
 
+/**
+ * FR-329/330: another session's run is operable from here only after the user
+ * confirms, and never while it is still running.
+ */
+async function gateCrossSession(
+  ctx: HarnessContext,
+  agent: AgentLike,
+  service: WorkflowService,
+  workspace: string,
+  runId: string,
+  action: 'amend' | 'fill' | 'resume',
+): Promise<'ok' | 'cancelled'> {
+  const owner = await service.ownerSessionOf(workspace, runId)
+  const mine = agent.session?.id
+  const cross = owner !== undefined && mine !== undefined && owner !== mine
+  const snapshot = await service.snapshot(workspace, runId)
+  // FR-329.1: a run the user stopped by hand is a decision point even for its
+  // own session; FR-330: another session's running run is off limits entirely.
+  const needConfirm = cross || snapshot?.stopReason === 'user'
+  if (!needConfirm) return 'ok'
+  if (cross && (action === 'fill' || snapshot?.status === 'running')) {
+    throw new Error(
+      `run ${runId} 属于另一个会话（${owner}）${snapshot?.status === 'running' ? '且仍在运行' : ''}；` +
+        '另一会话的运行中的 run 只能由那个会话操作（FR-330）。',
+    )
+  }
+  const decision = await askConfirmation(ctx, agent, new AbortController().signal, {
+    question: `对另一个会话的 run 执行${action === 'amend' ? '修订' : '续跑'}？`,
+    detail: `该 run 由会话 ${owner} 启动，当前状态 ${snapshot?.status ?? '未知'}。跨会话操作需要你确认（FR-329）。`,
+  })
+  if (decision === 'approve') return 'ok'
+  if (decision === 'reject') return 'cancelled'
+  throw new Error('跨会话操作需要用户确认，但本会话无法弹出确认卡；请在属主会话操作，或让用户确认后再由属主会话执行（FR-329）。')
+}
+
 function requireAgent(exec: { agent?: unknown }): AgentLike {
   const agent = exec.agent as AgentLike | undefined
   if (agent === undefined) throw new Error('该工具需要一个调用它的会话（exec.agent 为空）')
@@ -317,6 +352,8 @@ export function registerWorkflowTools(
         const agent = requireAgent(exec)
         gate(agent)
         const workspace = await ensureWorkspace(ctx, agent, exec.signal)
+        const crossSession = await gateCrossSession(ctx, agent, service, workspace, args.run_id, 'amend')
+        if (crossSession === 'cancelled') return { ok: false, text: `已取消：未修订 run ${args.run_id}。` }
         const rawLimit = jsonParam<unknown>(args.max_concurrency)
         const rawModel = jsonParam<unknown>(args.subagent_model)
         const maxConcurrency = args.max_concurrency === undefined ? undefined : normalizeAmendLimit(rawLimit)
@@ -635,6 +672,8 @@ export function registerWorkflowTools(
       async execute(args, exec) {
         const agent = requireAgent(exec)
         gate(agent)
+        const fillWorkspace = await ensureWorkspace(ctx, agent, exec.signal)
+        await gateCrossSession(ctx, agent, service, fillWorkspace, args.run_id, 'fill')
         const result = await service.fillHole({
           runId: args.run_id,
           holeId: args.hole_id,
@@ -731,6 +770,8 @@ export function registerWorkflowTools(
       async execute({ run_id }, exec) {
         const agent = requireAgent(exec)
         const workspace = await ensureWorkspace(ctx, agent, exec.signal)
+        const crossSession = await gateCrossSession(ctx, agent, service, workspace, run_id, 'resume')
+        if (crossSession === 'cancelled') return { ok: false, text: `已取消：未续跑 ${run_id}。` }
         const result = await service.resume({ runId: run_id, owner: agent, workspace })
         return { ok: true, text: result.message }
       },

@@ -117,6 +117,18 @@
 - **理由**：FR-345 要求片段里的命令先经用户同意；试车台没有后台运行，无法用「批准后启动」的两阶段门控，用问题卡片或显式参数是最小可行且不丢确认语义的做法。
 - **影响**：`chat` 配置下主 agent 必须自己先问用户，再带参数重调；片段内的 `run.id` 是 `dwfeval-` 一次性占位。
 
+## D25 跨会话运行管理：持久化属主 + 强制确认
+
+- **决策**：run 的 `state.json` 持久化 `ownerSession`（启动它的会话）。`amend_workflow` / `resume_workflow_run` / `fill_workflow_hole` 在操作前检查属主：
+  - 另一会话**运行中**的 run → 直接拒绝（FR-330，不弹窗）；
+  - 另一会话**已停/已完成**的 run → 先用问题卡片确认（FR-329.2），取消则不做任何事，确认卡不可用时明确拒绝并指引回属主会话；
+  - **用户手动停下**的 run → 即使同会话也先确认（FR-329.1）；
+  - 本会话自有、非用户停的 run → amend 免窗（FR-328），运行中也一样。
+  - `stop_workflow_run` 不设门槛（停止永远是允许的）。
+- **理由**：把安全边界放在工具入口，service 层保持可组合；确认复用创建 run 的问题卡片与 chat 兜底，行为一致。属主落盘后，进程重启也不丢归属。
+- **影响**：跨会话操作在无法弹卡的宿主（子代理、headless）会被拒绝并提示回属主会话——这是有意的安全降级。`list_workflow_runs` 的快照带 `ownerSession`，便于主 agent 判断哪些 run 属于别的会话。
+- **替代方案**：只在 UI 层提示不拦截（不安全），或为跨会话建一次性令牌（MVP 不需要）。
+
 ## D24 完成通知的报告协议呈现
 
 - **决策**：`renderNotice` 检测 `return` 是否为 FR-267 的四字段报告形状（`conclusion` 字符串 + `findings`/`verified`/`notCovered` 数组）；是则按「结论 → 发现（`[severity] [status] where — what` + 证据行）→ 核实了什么 → 没覆盖什么」呈现，否则保持原始 JSON。artifacts 块按 `primary` 置顶并标注「primary 置顶」。

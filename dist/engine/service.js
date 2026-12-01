@@ -14,6 +14,12 @@ import { compileScript, spliceHole } from './compiler.js';
 import { executeScript, holeId } from './runtime.js';
 import { ROOT_DIR, RunFiles, newConfirmationId, newRunId, ensureRoot, listRunIds, snapshotOf, writeDraft, } from './store.js';
 import { resolveInside, toWorkspacePath } from './world.js';
+/** The session id behind an owner agent (hosts expose `session.id`). */
+export function ownerSessionId(owner) {
+    const session = owner?.session;
+    const id = session?.id;
+    return typeof id === 'string' ? id : undefined;
+}
 const CONFIRMATION_TTL_MS = 30 * 60 * 1000;
 export class WorkflowService {
     host;
@@ -110,6 +116,9 @@ export class WorkflowService {
         };
         if (input.subagentModel !== undefined)
             state.subagentModel = input.subagentModel;
+        const ownerSession = ownerSessionId(input.owner);
+        if (ownerSession !== undefined)
+            state.ownerSession = ownerSession;
         const record = {
             workspace,
             files,
@@ -347,6 +356,9 @@ export class WorkflowService {
             snapshot.artifacts = [...live.artifacts];
             snapshot.presets = [...live.presets.entries()].map(([id, preset]) => ({ id, kind: preset.kind, primary: false }));
             snapshot.pendingQuestions = this.questionsFor(live.state.runId);
+            const liveOwner = ownerSessionId(live.owner) ?? live.state.ownerSession;
+            if (liveOwner !== undefined)
+                snapshot.ownerSession = liveOwner;
             if (live.providerWaiting !== undefined)
                 snapshot.providerWaiting = { since: live.providerWaiting.since, ...(live.providerWaiting.detail !== undefined ? { detail: live.providerWaiting.detail } : {}) };
             if (live.errorBlock !== undefined)
@@ -372,6 +384,14 @@ export class WorkflowService {
                 out.push(snapshot);
         }
         return out.sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1));
+    }
+    /** Session that owns a run, live or from disk (FR-329/330). */
+    async ownerSessionOf(workspace, runId) {
+        const live = this.runs.get(runId);
+        if (live !== undefined)
+            return ownerSessionId(live.owner) ?? live.state.ownerSession;
+        const state = await new RunFiles(workspace, runId).readState();
+        return state?.ownerSession;
     }
     get(runId) {
         return this.runs.get(runId);
@@ -632,6 +652,9 @@ export class WorkflowService {
         const nextModel = input.subagentModel !== undefined ? model : old.state.subagentModel;
         if (nextModel !== undefined && nextModel !== '')
             state.subagentModel = nextModel;
+        const amendOwnerSession = ownerSessionId(input.owner) ?? old.state.ownerSession;
+        if (amendOwnerSession !== undefined)
+            state.ownerSession = amendOwnerSession;
         const record = {
             workspace,
             files,

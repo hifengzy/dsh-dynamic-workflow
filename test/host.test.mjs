@@ -37,6 +37,14 @@ function fakeContext(workspace, options = {}) {
     },
   }
   services.set('workingDirectory', { async ensure() { return workspace } })
+  if (options.answers !== undefined) {
+    services.set('userQuestions', {
+      async ask() {
+        const answer = options.answers.shift() ?? '取消'
+        return { answers: [{ id: 'confirm-workflow', selected: [answer] }] }
+      },
+    })
+  }
   const jobLines = []
   const jobProgress = []
   if (options.withJobs === true) {
@@ -1137,4 +1145,105 @@ test('a non-report return keeps the raw JSON fallback', async () => {
   assert.match(text, /return：/)
   assert.match(text, /"answer": 42/)
   assert.ok(text.indexOf('结论：') === -1)
+})
+
+test('another session cannot amend or fill a running run', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-cross-running-'))
+  const fake = fakeContext(workspace, { holdAsk: true })
+  const { ctx, tools } = fake
+  const owner = makeAgent()
+  const exec = { agent: owner.agent, signal: new AbortController().signal }
+  apply(ctx, CONFIG)
+  await loadContract(tools, exec)
+
+  const prepared = await tools.get('create_workflow').execute(
+    { name: '长跑', script: 'phase("问");\nconst a = agent("甲");\nreturn { v: await a.ask("问一句") };' },
+    exec,
+  )
+  const payload = JSON.parse(prepared.data)
+  const approved = await tools.get('confirm_workflow').execute({ confirmation_id: payload.confirmationId, approve: true }, exec)
+  const runId = /run id：(\S+)/.exec(approved.text)?.[1]
+
+  const other = makeAgent()
+  other.agent.id = 'agent-other'
+  other.agent.session = { id: 'session-other' }
+  const otherExec = { agent: other.agent, signal: new AbortController().signal }
+  await loadContract(tools, otherExec)
+
+  await assert.rejects(
+    () => tools.get('amend_workflow').execute({ run_id: runId, script: 'phase("改");\nreturn 1;' }, otherExec),
+    /FR-330/,
+  )
+  await assert.rejects(
+    () => tools.get('fill_workflow_hole').execute({ run_id: runId, hole_id: 'hole#x', script: 'return 1;' }, otherExec),
+    /FR-330/,
+  )
+  fake.releaseAll()
+  await waitFor(tools, runId, exec)
+})
+
+test('a stopped run from another session needs confirmation before amend or resume', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-cross-stopped-'))
+  const fake = fakeContext(workspace, { holdAsk: true, answers: ['取消', '批准运行'] })
+  const { ctx, tools } = fake
+  const owner = makeAgent()
+  owner.agent.id = 'agent-owner'
+  owner.agent.session = { id: 'session-owner' }
+  const exec = { agent: owner.agent, signal: new AbortController().signal }
+  apply(ctx, CONFIG)
+  await loadContract(tools, exec)
+
+  const prepared = await tools.get('create_workflow').execute(
+    { name: '停下', script: 'phase("问");\nconst a = agent("甲");\nreturn { v: await a.ask("问一句") };' },
+    exec,
+  )
+  const payload = JSON.parse(prepared.data)
+  const approved = await tools.get('confirm_workflow').execute({ confirmation_id: payload.confirmationId, approve: true }, exec)
+  const runId = /run id：(\S+)/.exec(approved.text)?.[1]
+  await tools.get('stop_workflow_run').execute({ run_id: runId, reason: 'user' }, exec)
+  const stopped = await waitFor(tools, runId, exec)
+  assert.equal(stopped.status, 'stopped')
+
+  const other = makeAgent()
+  other.agent.id = 'agent-other'
+  other.agent.session = { id: 'session-other' }
+  const otherExec = { agent: other.agent, signal: new AbortController().signal }
+  await loadContract(tools, otherExec)
+
+  // First answer is 取消: nothing is amended.
+  const cancelled = await tools.get('amend_workflow').execute({ run_id: runId, script: 'phase("改");\nreturn 1;' }, otherExec)
+  assert.equal(cancelled.ok, false)
+  assert.match(cancelled.text, /已取消/)
+
+  // Second answer is 批准运行: the resume goes through.
+  const resumed = await tools.get('resume_workflow_run').execute({ run_id: runId }, otherExec)
+  assert.equal(resumed.ok, true, resumed.text)
+  fake.releaseAll()
+  const snapshot = await waitFor(tools, runId, otherExec)
+  assert.ok(['completed', 'stopped', 'running'].includes(snapshot.status))
+})
+
+test('a run the user stopped needs confirmation even from its own session', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-user-stopped-'))
+  const fake = fakeContext(workspace, { holdAsk: true, answers: ['取消'] })
+  const { ctx, tools } = fake
+  const { agent } = makeAgent()
+  const exec = { agent, signal: new AbortController().signal }
+  apply(ctx, CONFIG)
+  await loadContract(tools, exec)
+
+  const prepared = await tools.get('create_workflow').execute(
+    { name: '手动停', script: 'phase("问");\nconst a = agent("甲");\nreturn { v: await a.ask("问一句") };' },
+    exec,
+  )
+  const payload = JSON.parse(prepared.data)
+  const approved = await tools.get('confirm_workflow').execute({ confirmation_id: payload.confirmationId, approve: true }, exec)
+  const runId = /run id：(\S+)/.exec(approved.text)?.[1]
+  await tools.get('stop_workflow_run').execute({ run_id: runId, reason: 'user' }, exec)
+  await waitFor(tools, runId, exec)
+
+  const cancelled = await tools.get('amend_workflow').execute({ run_id: runId, script: 'phase("改");\nreturn 1;' }, exec)
+  assert.equal(cancelled.ok, false)
+  assert.match(cancelled.text, /已取消/)
+  fake.releaseAll()
 })

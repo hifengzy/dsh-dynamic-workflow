@@ -177,6 +177,8 @@ export interface RunSnapshot {
   providerWaiting?: { since: number; detail?: string }
   /** Deterministic provider failure that stopped the run. */
   errorBlock?: { code: string; message: string; fix: string }
+  /** Session that started the run (cross-session operations need confirmation). */
+  ownerSession?: string
   runId: string
   name: string
   status: RunStatus
