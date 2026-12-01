@@ -17,7 +17,7 @@
 - 脚本规格：TypeScript `strict`（关闭 `noUncheckedIndexedAccess`），禁用 `Date.now()` / `Math.random()` / `new Date()` / `fetch` / `fs` / `process` 等不确定或越权原语（主文档第 2 章）。
 - 运行数据：`<workspace>/.dsh-workflows/`（自忽略目录）：`drafts/`、`runs/<id>/journal.jsonl`、`runs/<id>/artifacts/`。
 - 决策与边界：见 [docs/decisions-mvp.md](docs/decisions-mvp.md)；PRD 需求覆盖状态见 [docs/mvp-coverage.md](docs/mvp-coverage.md)。
-- Git 已初始化；按「提交前检查 `git status`」执行，`dist/` 随源码一并提交。
+- Git 已初始化，远程 `hifengzy/dsh-dynamic-workflow`，主分支 **`main`**（禁用 `master`）；按「提交前检查 `git status`」执行，`dist/` 随源码一并提交。
 
 ## 项目工作流
 
