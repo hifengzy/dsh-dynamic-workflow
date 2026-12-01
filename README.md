@@ -1,7 +1,7 @@
-# dsh-plugin-dynamic-workflow · Dynamic Workflows for DeepSeek Harness
+# dsh-dynamic-workflow · Dynamic Workflows for DeepSeek Harness
 
-[![npm version](https://img.shields.io/npm/v/dsh-plugin-dynamic-workflow.svg)](https://www.npmjs.com/package/dsh-plugin-dynamic-workflow)
-[![license](https://img.shields.io/npm/l/dsh-plugin-dynamic-workflow.svg)](LICENSE)
+[![npm version](https://img.shields.io/npm/v/dsh-dynamic-workflow.svg)](https://www.npmjs.com/package/dsh-dynamic-workflow)
+[![license](https://img.shields.io/npm/l/dsh-dynamic-workflow.svg)](LICENSE)
 [![DeepSeek Harness](https://img.shields.io/badge/DeepSeek%20Harness-0.2.2-4c7dff.svg)](https://deepseek.com)
 [![engine](https://img.shields.io/badge/engine-node%3Avm%20sandbox-2e9e5b.svg)](docs/decisions-mvp.md)
 [![tests](https://img.shields.io/badge/tests-62%20passing-2e9e5b.svg)](docs/acceptance.md)
@@ -164,7 +164,7 @@ return { conclusion: `已对比 ${rows.length} 个选项。`, findings: [], veri
 
 ```sh
 # in DeepSeek Harness, via the plugin manager tool:
-plugin_manager install_bundle target=dsh-plugin-dynamic-workflow
+plugin_manager install_bundle target=dsh-dynamic-workflow
 plugin_manager set_plugin      target=include:dynamic-workflow enabled=true
 ```
 

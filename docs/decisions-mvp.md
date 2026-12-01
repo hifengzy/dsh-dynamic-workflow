@@ -4,7 +4,7 @@
 
 ## D1 交付形态：单一 Host bundle（无强制 Client 半）
 
-- **决策**：以 `dsh-plugin-dynamic-workflow` 一个 npm 包交付，作为 Host bundle 经 `plugin_manager.install_bundle` 安装；`package.json` 声明 `dsh.bundle.patch`，`cordis.patch.yml` 插入一行插件。
+- **决策**：以 `dsh-dynamic-workflow` 一个 npm 包交付，作为 Host bundle 经 `plugin_manager.install_bundle` 安装；`package.json` 声明 `dsh.bundle.patch`，`cordis.patch.yml` 插入一行插件。
 - **理由**：DSH 的 `/` 命令菜单数据来自 Host 命令注册表（Client 拉取 catalog 渲染），工具面也完全在 Host；因此斜杠命令、五个创作工具、运行面板数据面都可以只靠 Host 半实现。Client 半只在「插件详情页自定义设置面板」和富 UI 面板时才需要，属第二版。
 - **影响**：安装/启停只需一条 bundle；插件详情页的设置项取决于宿主是否把 `Config` 渲染为可编辑项（见 D12）。
 - **替代方案**：Host+Client 双半（更漂亮的面板），但首版收益低、验证成本高，推迟。
@@ -79,7 +79,7 @@
 
 ## D12 设置项：Volatile Config 字段 + Client 行配置面板
 
-- **决策**：6 个设置项（`commandName`、`confirmation`、`maxConcurrency`、`subagentModel`、`notifyOnSettle`、`authoringGate`）全部声明为 schemastery 的 `.volatile()` 字段；Host 侧一律经 `config.<field>.get()` 读取（每次使用时读，改完立即生效，`commandName` 例外，需重新启用插件）；Client 半在 `plugins.row.config`（key `dsh-plugin-dynamic-workflow#dynamic-workflow`）注册自绘面板，读宿主给的 `ConfigPageForm`，用 `mutate([{op:'set', path:[field], value}], revision)` 写回。
+- **决策**：6 个设置项（`commandName`、`confirmation`、`maxConcurrency`、`subagentModel`、`notifyOnSettle`、`authoringGate`）全部声明为 schemastery 的 `.volatile()` 字段；Host 侧一律经 `config.<field>.get()` 读取（每次使用时读，改完立即生效，`commandName` 例外，需重新启用插件）；Client 半在 `plugins.row.config`（key `dsh-dynamic-workflow#dynamic-workflow`）注册自绘面板，读宿主给的 `ConfigPageForm`，用 `mutate([{op:'set', path:[field], value}], revision)` 写回。
 - **理由**：这是 DSH 原生的「插件设置页」机制——`dsh-settings` 只为**含 volatile 字段**的条目建立设置命名空间，`formFor(rowId)` 才能拿到表单；面板的行入口（chevron）来自 `plugins.row.config` 插槽键。代价是这些字段从普通 `config` 移出，值以 `Volatile<T>` 包装器形式存在（`.get()` 读当前值），因此必须逐次读取而不是在 `apply` 时冻结。
 - **影响**：设置改完立即生效（`commandName` 需重载）；「启用/停用插件」仍由插件管理页的行开关负责，不再重复做一个 `enabled` 设置项。**已实机验收**：插件行出现配置箭头、6 项齐全、保存后写入 `cordis.patch.yml`。
 - **替代方案**：普通（非 volatile）Config 字段——插件能读到，但宿主不会为它建设置命名空间，插件详情页无法编辑，放弃。

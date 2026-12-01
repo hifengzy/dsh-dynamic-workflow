@@ -5,4 +5,4 @@
 # and the runtime that fans out real subagent sessions.
 - insert:
     - id: dynamic-workflow
-      name: 'dsh-plugin-dynamic-workflow'
+      name: 'dsh-dynamic-workflow'

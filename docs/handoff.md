@@ -3,7 +3,7 @@
 ## 当前状态
 
 - 2026-11-30：完成项目初始化（HDD 工作流、主文档复用合稿 PRD、计划与画布），并**完成第一版 DSH 插件 MVP**。
-- 交付形态：`dsh-plugin-dynamic-workflow`（Host bundle + Client 设置面板），TypeScript 源码在 `src/`，构建产物 `dist/` 入库，已通过 `plugin_manager` 安装进 desktop profile（entry `include:dynamic-workflow`，`fiberPhase: active`）。
+- 交付形态：`dsh-dynamic-workflow`（Host bundle + Client 设置面板），TypeScript 源码在 `src/`，构建产物 `dist/` 入库，已通过 `plugin_manager` 安装进 desktop profile（entry `include:dynamic-workflow`，`fiberPhase: active`）。
 - 第一版能力：`/workflow` 斜杠命令 → 作者合约加载 → `create_workflow` 编译（strict + facade 单源 + 15 类静态诊断）→ 确认（问题卡片或对话确认）→ 后台 job 运行（真实子代理、`world.run`、`files`/`git`、`report`、`artifact.file/markdown`、`phase`、`log`、`channel`/`future`）→ 落定通知；运行中 `fill_workflow_hole` 生长（同 run、journal 重放）；运行面板（会话头药丸：phase 时间线/子代理/条目/artifact 清单/log 尾部，数据来自 client jobs 服务）、`eval_workflow_snippet` 试车台、`save_workflow`/`list_saved_workflows` 保存库（含 `create_workflow {saved}`）、`amend_workflow` 修订（前代 superseded、导入缓存、新 run id + `resumedFrom`、`script_unchanged`、原地调参）；escalation（`escalate_workflow_question` / `resolve_workflow_question`、三次上限、无超时、快照兜底）；`get/list/resume/stop` 查询与控制；插件详情页设置面板（6 个实时设置项）。
 - 决策落定：`docs/decisions-mvp.md`（D1–D14）记录技术栈、确认窗、沙箱、journal、存储、子代理、通知、设置项与 MVP 边界；决策日志追加 D-003。
 - 覆盖表：`docs/mvp-coverage.md` 逐条对照 PRD 的 FR/UI/NFR/AC，明确 ✔ / ◐ / ✗。

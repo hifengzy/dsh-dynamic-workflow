@@ -28,7 +28,7 @@
 ## D-003 · 2026-11-30 · 第一版按「DSH 插件」交付形态改造，并自行拍板开放问题
 
 - **原规则**：PRD 以「引擎 + 宿主最小协议」描述产品，未规定宿主实现语言、包形态、确认窗实现方式；多处开放问题（§1.8、§2.13、§3.11、§4.15、§5.6）标注「需产品拍板」。
-- **新决定**：第一版以 DeepSeek Harness 的单一 Host bundle（`dsh-plugin-dynamic-workflow`）交付，TypeScript + `tsc` 构建、`dist/` 入库；`/workflow` 斜杠命令进入创作态；确认窗默认走宿主问题卡片（`ctx.userQuestions`），不可用时退回对话式 `confirm_workflow`；脚本在 `node:vm` 内执行；journal 为每 run 一份 JSONL；运行作为 DSH 后台 job，落定以 job 完成通知送达。逐项决策与理由见 [decisions-mvp.md](decisions-mvp.md)（D1–D14）。
+- **新决定**：第一版以 DeepSeek Harness 的单一 Host bundle（`dsh-dynamic-workflow`）交付，TypeScript + `tsc` 构建、`dist/` 入库；`/workflow` 斜杠命令进入创作态；确认窗默认走宿主问题卡片（`ctx.userQuestions`），不可用时退回对话式 `confirm_workflow`；脚本在 `node:vm` 内执行；journal 为每 run 一份 JSONL；运行作为 DSH 后台 job，落定以 job 完成通知送达。逐项决策与理由见 [decisions-mvp.md](decisions-mvp.md)（D1–D14）。
 - **原因**：宿主已提供子代理、命令、问题卡片、jobs 与设置 schema，重复实现这些机制没有收益；把「第一版可安装、可实机测试」作为硬约束，优先交付完整闭环（编译→确认→真实子代理运行→通知→补洞→重放），把 amend 缓存、Eval、保存库、仪表盘渲染、escalation 明确排到第二版。
 - **影响**：PRD 中与 amend/escalation/saved/Eval 相关的 MUST 需求在第一版为 `✗` 或 `◐`，状态见 [mvp-coverage.md](mvp-coverage.md)；后续里程碑按覆盖表逐项补齐并回归。
 - **相关**：任务 `spec-decisions`、`spec-toolchain`、`m0-compile-baseline`；验证 `npm test`（14 项）与实机冒烟（见 Handoff）。

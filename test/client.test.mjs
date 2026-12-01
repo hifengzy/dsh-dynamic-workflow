@@ -66,7 +66,7 @@ function fakeContext({ withJobs = false } = {}) {
 
 test('client module registers the row settings panel', () => {
   const contribution = loadClient()
-  assert.equal(contribution.id, 'dsh-plugin-dynamic-workflow')
+  assert.equal(contribution.id, 'dsh-dynamic-workflow')
   assert.deepEqual(Array.from(contribution.module.inject), ['slots'])
 
   const { ctx, registrations, injected } = fakeContext()
@@ -75,7 +75,7 @@ test('client module registers the row settings panel', () => {
   assert.equal(registrations.length, 2)
   const { spec, component } = registrations[0]
   assert.equal(spec.name, 'plugins.row.config')
-  assert.equal(spec.key, 'dsh-plugin-dynamic-workflow#dynamic-workflow')
+  assert.equal(spec.key, 'dsh-dynamic-workflow#dynamic-workflow')
   assert.equal(typeof component, 'function')
 })
 

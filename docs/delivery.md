@@ -1,6 +1,6 @@
 # 交付清单（v0.1.0）
 
-- 形态：DeepSeek Harness bundle 插件 `dsh-plugin-dynamic-workflow`（Host 半 + Web Client 半 + 设置页）。
+- 形态：DeepSeek Harness bundle 插件 `dsh-dynamic-workflow`（Host 半 + Web Client 半 + 设置页）。
 - 规格：[PRD](PRD-通用动态工作流引擎.md)；验收：[acceptance.md](acceptance.md)；覆盖：[mvp-coverage.md](mvp-coverage.md)；决策：[decisions-mvp.md](decisions-mvp.md)。
 - 最近一次交付检查（2026-12-01）：`npx tsc --noEmit` 通过；`npm test` **55/55**；`npm pack --dry-run` 61 个文件 / 395 kB；工作树干净；profile 中 `include:dynamic-workflow` 已启用。
 
@@ -12,7 +12,7 @@ plugin_manager install_bundle  target=/Users/fengzy/workspace/github/dynamic-wor
 plugin_manager set_plugin      target=include:dynamic-workflow  enabled=true
 ```
 
-- 入口 id：`include:dynamic-workflow`；包名：`dsh-plugin-dynamic-workflow`。
+- 入口 id：`include:dynamic-workflow`；包名：`dsh-dynamic-workflow`。
 - 卸载：`set_plugin enabled=false` 或 `remove_bundle`；`~/.dsh/workflows/` 下的全局保存工作流不会被删除。
 - 客户端 bundle 改动后需要**重启 App**（本 profile 的 HMR 通道 `9230` 在非 dev 模式不可用）；Host 侧改动可用 `set_plugin` 关/开。
 

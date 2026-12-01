@@ -6,12 +6,12 @@
  * writes through the form the page hands it, so no Host RPC is invented here.
  */
 window.__ModuleLoader__.load({
-  id: 'dsh-plugin-dynamic-workflow',
+  id: 'dsh-dynamic-workflow',
   factory(require) {
     const React = require('react')
     const h = React.createElement
 
-    const ROW_KEY = 'dsh-plugin-dynamic-workflow#dynamic-workflow'
+    const ROW_KEY = 'dsh-dynamic-workflow#dynamic-workflow'
 
     const COLORS = {
       text: 'var(--dsw-alias-text-1, inherit)',
