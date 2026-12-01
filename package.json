@@ -1,7 +1,7 @@
 {
   "name": "dsh-plugin-dynamic-workflow",
   "version": "0.1.0",
-  "private": true,
+  "private": false,
   "description": "Dynamic workflow engine for DeepSeek Harness: author deterministic TypeScript orchestration scripts that fan out real subagent sessions, with compile diagnostics, a confirmation gate, background runs, a replay journal and hole-filled growth.",
   "type": "module",
   "license": "MIT",
@@ -21,7 +21,9 @@
     "docs",
     "icon.svg",
     "cordis.patch.yml",
-    "README.md"
+    "README.md",
+    "README.zh.md",
+    "LICENSE"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
@@ -54,5 +56,24 @@
         "@deepseek-ai/dsh-client-ui-plugin-manager"
       ]
     }
+  },
+  "author": "hifengzy",
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "workflow",
+    "agent-orchestration",
+    "typescript",
+    "subagents",
+    "deterministic"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hifengzy/dsh-plugin-dynamic-workflow.git"
+  },
+  "homepage": "https://github.com/hifengzy/dsh-plugin-dynamic-workflow#readme",
+  "bugs": {
+    "url": "https://github.com/hifengzy/dsh-plugin-dynamic-workflow/issues"
   }
 }
