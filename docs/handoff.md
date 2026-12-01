@@ -34,6 +34,13 @@
 - 关键坑：客户端 `ctx.get('jobs')` 返回 undefined（未声明服务不注入），必须 `ctx.inject(['jobs'], cb)`；`sidebarRight` 同理；客户端 bundle 改动后需重启 App（HMR 的 9230 通道在非 dev 模式不可用）。
 - artifact 行带**存储副本**路径（`.dsh-workflows/runs/<id>/artifacts/<id>/v<N>/…`），「打开」经 `ctx.sidebarRight.openResource('dsh-resource://file/session/<sessionId>/<path>')` 复用原生预览；另有「复制路径」。
 
+## M1 收口（2026-12-02）
+
+- analyzer：9001–9015、数据流箭头、补洞体 9011/9012 全部实现；FR-218 不强制（D22，经输出质量评估：不改变产出、会逼出凑数调用、误伤交付阶段）。
+- 缓存：AC-503 操作一/二有测试（改一条 ask 后下游全失效）；操作三依赖宿主暴露子代理工具事件，未实现（D26）。
+- amend：errored 与运行中 run 的停止取代均有测试；`script_unchanged` 反例在案。
+- 测试：62 项全通过。
+
 ## 报告协议实机复验（2026-12-01）
 
 - `dwfrun-9ea26a7cc395`（`dwfcfm-c866a38595f8`）：完成通知依次出现「结论：／发现（1 条）：／核实了什么：／没覆盖什么：」，findings 渲染为 `[low] [verified] README.md:1 — 示例发现` + 证据行；artifacts 段 `report`（primary）在 `notes` 之前。失败尝试（旧构建）为 `dwfrun-26d30f9f13d8`，重启后复验通过。

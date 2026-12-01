@@ -48,7 +48,7 @@
 - 禁 `process`、`fetch`、`fs`、`Date.now()`、`Math.random()`、`new Date()`：可重放的 run 不能有不确定源。
 - `world.run` 命令名、`phase` 名、`hole` 名、artifact id、`report` tag、`model()` 实参必须是**编译期字符串字面量**。
 - `channel` / `future` / `.send` / `.close` 必须直接调用，不得存入变量（诊断 9001）。
-- 每个 phase 建议含一次 `ask` 或 `world.run`；只做 `report`/`log`/`return` 的逻辑折进相邻 phase；开头的 setup 不单独开 phase。当前编译器**不**强制该建议（决策 D22），但只有脚本逻辑的 phase 在确认窗里不构成有意义的节点。
+- 每个 phase 建议含一次 `ask`、`world.run`，或一次交付动作（`artifact.*` / 集中 `report`）——**交付阶段**（如「出报告」）是合法的，不必为此凑一次模型调用。只做 `log`/`return`/零散叙述的 phase 建议折进相邻 stage；开头的 setup 不单独开 phase。当前编译器**不**强制该建议（决策 D22）。
 - 至多一个 artifact 带 `primary: true`。
 - 诊断格式 `{文件}:{行}:{列} {消息}`；收到诊断后**编辑该草稿文件**，再以 `path` 重新提交，不要重发内联全文。
 

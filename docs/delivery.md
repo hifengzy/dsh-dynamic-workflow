@@ -51,7 +51,7 @@ plugin_manager set_plugin      target=include:dynamic-workflow  enabled=true
 ## 6. 已知限制
 
 1. provider 重试未实现「随重试自适应降低并发扇出」（NFR-508 的次要行为）。
-2. FR-218「每阶段至少一 ask/world.run」不强制（D22，与 PRD 示例冲突）。
+2. FR-218「每阶段至少一 ask/world.run」不强制（D22：不改变输出、会逼出凑数调用、误伤交付阶段）。
 3. artifact 预览走右侧栏原生预览，没有面板内嵌预览。
 4. 修订缓存以「首个 live `world.run`」关闭（比 PRD 按 ask 更保守，D15）。
 5. 跨 provider 的 amend 确认（FR-329.3）未实现。
