@@ -6,6 +6,11 @@ confirmation gate (phase graph + `world.run` command set + full script),
 background execution with a completion notice, a replay journal, and typed holes
 you fill while the run keeps going.
 
+## Delivery
+
+Status, install steps, the five-minute acceptance walk, known limits and the
+verification summary live in [docs/delivery.md](docs/delivery.md).
+
 ## Install
 
 ```sh
