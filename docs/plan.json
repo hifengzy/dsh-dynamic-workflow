@@ -438,7 +438,7 @@
       "stage": "m1",
       "title": "M1 完整静态编译器与 analyzer",
       "summary": "phase 覆盖与 marker、literal 检查、artifact id/preset、hole 规则、facade 可调用与模型声明检查。",
-      "detail": "已实现 9001–9015 与数据流箭头。未实现：9011（补洞体引入运行未携带的模型）、9012 的「体不读其后声明」、FR-218 的强制（D22）。",
+      "detail": "已实现 9001–9015、数据流箭头、补洞体的 9011（新模型）与 9012（读后声明）。未实现：FR-218 的强制（D22）、「结果藏进容器/间接层」的数据流诊断。",
       "status": "planned",
       "basis": "documented",
       "human": {

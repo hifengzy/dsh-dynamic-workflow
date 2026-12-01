@@ -421,6 +421,16 @@ function makeAgent() {
   return { agent, messages }
 }
 
+async function waitForHole(tools, runId, exec) {
+  for (let attempt = 0; attempt < 60; attempt++) {
+    const snapshot = await tools.get('get_workflow_run').execute({ run_id: runId }, exec)
+    const data = JSON.parse(snapshot.data)
+    if (Array.isArray(data.pendingHoles) && data.pendingHoles.length > 0) return data.pendingHoles[0]
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  throw new Error('the run never waited on a hole')
+}
+
 async function loadContract(tools, exec) {
   await tools.get('load_workflow_authoring').execute({}, exec)
 }
@@ -1394,4 +1404,71 @@ return { first, second };
   assert.equal(successor.status, 'completed', successor.error)
   assert.equal(activated.length, 2, 'both asks must replay from the imported cache')
   assert.deepEqual(successor.result, before.result)
+})
+
+test('a fill body that reads a binding declared after the hole is refused (9012)', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-hole-9012-'))
+  const { ctx, tools } = fakeContext(workspace)
+  const { agent } = makeAgent()
+  const exec = { agent, signal: new AbortController().signal }
+  apply(ctx, CONFIG)
+  await loadContract(tools, exec)
+
+  const script = `
+interface Plan { steps: string[] }
+phase("盘点");
+const survey = 1;
+const plan = await hole<Plan>("决定步骤", \`盘点：\${survey}\`);
+function laterFn() { return "late"; }
+return plan;
+`
+  const prepared = await tools.get('create_workflow').execute({ script, name: '读后声明' }, exec)
+  const payload = JSON.parse(prepared.data)
+  const approved = await tools.get('confirm_workflow').execute({ confirmation_id: payload.confirmationId, approve: true }, exec)
+  const runId = /run id：(\S+)/.exec(approved.text)?.[1]
+  const holeId = await waitForHole(tools, runId, exec)
+
+  const bad = await tools.get('fill_workflow_hole').execute(
+    { run_id: runId, hole_id: holeId.holeId, script: 'return { steps: [laterFn()] };' },
+    exec,
+  )
+  assert.equal(bad.ok, false)
+  assert.match(bad.text, /9012/)
+  assert.match(bad.text, /未拼接任何内容/)
+  const snapshot = JSON.parse((await tools.get('get_workflow_run').execute({ run_id: runId }, exec)).data)
+  assert.equal(snapshot.pendingHoles.length, 1, 'the hole must still be waiting')
+  await tools.get('stop_workflow_run').execute({ run_id: runId, reason: 'user' }, exec)
+  await waitFor(tools, runId, exec)
+})
+
+test('a fill body that introduces a new model is refused (9011)', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-hole-9011-'))
+  const { ctx, tools } = fakeContext(workspace)
+  const { agent } = makeAgent()
+  const exec = { agent, signal: new AbortController().signal }
+  apply(ctx, CONFIG)
+  await loadContract(tools, exec)
+
+  const script = `
+interface Plan { steps: string[] }
+phase("盘点");
+const survey = 1;
+const plan = await hole<Plan>("决定步骤", \`盘点：\${survey}\`);
+return plan;
+`
+  const prepared = await tools.get('create_workflow').execute({ script, name: '新模型' }, exec)
+  const payload = JSON.parse(prepared.data)
+  const approved = await tools.get('confirm_workflow').execute({ confirmation_id: payload.confirmationId, approve: true }, exec)
+  const runId = /run id：(\S+)/.exec(approved.text)?.[1]
+  const holeId = await waitForHole(tools, runId, exec)
+
+  const bad = await tools.get('fill_workflow_hole').execute(
+    { run_id: runId, hole_id: holeId.holeId, script: 'model("other/model");\nreturn { steps: [] };' },
+    exec,
+  )
+  assert.equal(bad.ok, false)
+  assert.match(bad.text, /9011/)
+  assert.match(bad.text, /amend_workflow/)
+  await tools.get('stop_workflow_run').execute({ run_id: runId, reason: 'user' }, exec)
+  await waitFor(tools, runId, exec)
 })

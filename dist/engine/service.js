@@ -11,6 +11,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { compileScript, spliceHole } from './compiler.js';
+import { checkHoleBody, checkHoleModels } from './hole-body.js';
 import { executeScript, holeId } from './runtime.js';
 import { ROOT_DIR, RunFiles, newConfirmationId, newRunId, ensureRoot, listRunIds, snapshotOf, writeDraft, } from './store.js';
 import { resolveInside, toWorkspacePath } from './world.js';
@@ -500,6 +501,19 @@ export class WorkflowService {
                 diagnostics: compiled.diagnostics.map((d) => ({ ...d, file: fillPath })),
                 fillPath,
                 message: '补洞体编译失败，**未拼接任何内容**，洞仍在等待。请编辑该 fill 文件后以 path 重新提交。',
+            };
+        }
+        // FR-226 / FR-220–223: checks that need the body's lexical shape.
+        const bodyDiagnostics = [
+            ...checkHoleBody({ body, source: record.state.scriptText, holeName: pending.name, fillFile: fillPath }),
+            ...checkHoleModels(record.state.manifest.models, compiled.manifest.models, fillPath),
+        ];
+        if (bodyDiagnostics.length > 0) {
+            return {
+                status: 'compile_failed',
+                diagnostics: bodyDiagnostics,
+                fillPath,
+                message: '补洞体未通过检查，**未拼接任何内容**，洞仍在等待。',
             };
         }
         const addedPhases = compiled.manifest.phases.map((p) => p.name).filter((name) => !record.state.manifest.phases.some((p) => p.name === name));
