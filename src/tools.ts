@@ -211,13 +211,15 @@ export function registerWorkflowTools(
       output: { schema: TEXT_OUTPUT, render: renderText },
       async execute(args, exec) {
         const agent = requireAgent(exec)
-        gate(agent)
         const workspace = await ensureWorkspace(ctx, agent, exec.signal)
 
         // Source selection: inline script, a file, or a saved workflow by name.
         const savedSpec = jsonParam<{ name?: unknown; args?: unknown }>(args.saved)
         const sources = [args.script !== undefined, args.path !== undefined, savedSpec !== undefined].filter(Boolean).length
         if (sources !== 1) throw new Error('script、path、saved 必须恰好传一个')
+        // Running a saved workflow is not authoring: it is the one exemption
+        // from the contract gate (AC-510).
+        if (savedSpec === undefined) gate(agent)
 
         let inlineScript = args.script
         let inlinePath = args.path

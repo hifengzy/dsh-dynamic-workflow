@@ -1247,3 +1247,39 @@ test('a run the user stopped needs confirmation even from its own session', asyn
   assert.match(cancelled.text, /已取消/)
   fake.releaseAll()
 })
+
+test('running a saved workflow does not need the authoring contract', async () => {
+  process.env.DSH_WORKFLOW_HOME = mkdtempSync(join(tmpdir(), 'dwf-home-gate-'))
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-gate-saved-'))
+  const { ctx, tools } = fakeContext(workspace)
+  const author = makeAgent()
+  const authorExec = { agent: author.agent, signal: new AbortController().signal }
+  apply(ctx, CONFIG)
+  await loadContract(tools, authorExec)
+  const saved = await tools.get('save_workflow').execute(
+    {
+      name: 'plain',
+      description: '不需要合约也能跑。',
+      scope: 'project',
+      script: 'phase("问");\nreturn { ok: true };',
+    },
+    authorExec,
+  )
+  assert.equal(saved.ok, true, saved.text)
+
+  // A fresh agent that never loaded the contract may still run it by name.
+  const runner = makeAgent()
+  runner.agent.id = 'agent-fresh'
+  runner.agent.session = { id: 'session-fresh' }
+  const runExec = { agent: runner.agent, signal: new AbortController().signal }
+  const prepared = await tools.get('create_workflow').execute({ saved: { name: 'plain' } }, runExec)
+  assert.equal(prepared.ok, true, prepared.text)
+  const payload = JSON.parse(prepared.data)
+  assert.equal(payload.runName, 'plain')
+
+  // Inline authoring still needs the contract for the same fresh agent.
+  await assert.rejects(
+    () => tools.get('create_workflow').execute({ script: 'phase("问");\nreturn 1;' }, runExec),
+    /作者合约未加载/,
+  )
+})

@@ -1,0 +1,64 @@
+# 验收记录（AC-501 … AC-510）
+
+- 规格：[PRD §5.4](PRD-通用动态工作流引擎.md#54-验收标准)。本文件记录每条的执行结果、证据与复验步骤；覆盖状态以 [mvp-coverage.md](mvp-coverage.md) 为准。
+- 环境：macOS，DeepSeek Harness 0.2.2（Web GUI），插件以 `link:` 装入 desktop profile；单元/宿主测试 `node --test test/*.test.mjs`。
+- 最近一次全量：**54/54 通过**（2026-12-01）。
+
+## 总表
+
+| 标准 | 结果 | 证据 | 复验步骤 |
+| --- | --- | --- | --- |
+| AC-501 编译诊断样例 | 通过（单测） | `reports diagnostics with user-facing line numbers and the draft file`；`amending with identical path bytes is rejected as script_unchanged`；`authoring gate, compile diagnostics, confirmation and background run` | `npm test` |
+| AC-502 确认窗内容清单 | 通过（单测 + 实机） | 单测：`compiles a facade-valid script…`、`phase edges come from data flow…`。实机（2026-12-01，`dwfcfm-769c609f9f39` → `dwfrun-26d30f9f13d8`）：4 节点 `[量基线]→[找改进]→[复测 ⟲]→[出报告]`、箭头 `量基线 → 找改进；找改进 → 复测；复测 → 出报告`、命令集 `echo, pwd`、并发上限 5、artifact `report(markdown, primary), metrics1(metrics)`、脚本全文含 `const base = await world.run(...)` | `/workflow` 任一脚本 → 看确认卡片 |
+| AC-503 缓存命中与失效 | 部分（单测） | `amend imports unchanged asks from the predecessor and runs the changed one live`、`the imported cache closes after a live world.run in the revision` | 需按 AC-503 操作二/三逐条跑（插值失效、世界写后转活跑） |
+| AC-504 补洞全流程 | 部分（单测） | `a run stops at an unfilled hole and reports the site`、`fill_workflow_hole grows the script, keeps the run id and replays settled asks`、`a compiled body failure keeps the hole waiting`、`splices a hole body into the effective script` | 1/2/3/4 有证据；9011（body 引入新模型）与循环内同名 hole 逐轮执行未单独断言 |
+| AC-505 amend 增量 | 通过（单测） | `amend imports …`、`amend diagnostics leave the predecessor untouched`、`a settings-only amend retunes a live run in place` | `npm test` |
+| AC-506 状态机各态 | 部分（单测） | completed/errored/stopped:user/superseded/stopped:provider 有测试；`stopped:model`、`stopped:interrupted` 未单独构造 | 逐态构造脚本 + stop/重启进程 |
+| AC-507 报告协议 | 部分（单测 + 实机待复验） | 单测：`a report-shaped return renders in protocol order with primary artifacts first`、`a non-report return keeps the raw JSON fallback`。实机（2026-12-01，`dwfrun-26d30f9f13d8`）呈现的仍是旧构建的 JSON——报告渲染提交晚于该进程启动；需重启后复验。第 4/5 项（停止通知打捞、resume 去重）未单独断言 | 重启 App 后重跑报告脚本 |
+| AC-508 escalation 走查 | 通过（单测 + 实机） | `a subagent question suspends only its ask and the answer is returned verbatim`、`the fourth escalation returns an ordinary result instead of waiting`、`stopping the run voids its open question`；实机 `dwfrun-0ed425ae5ab2` / `dwfq-ba53cc1d` | `resolve_workflow_question` 实测 |
+| AC-509 provider 重试与等待提示 | 部分（单测） | `transient provider failures retry outside the script and the run completes`、`a deterministic provider failure stops the run with a fix block`、`a long provider retry raises exactly one stall notice`、`ContextLimit is the one provider failure a script can catch` | 未用真实 provider 桩跑限流 |
+| AC-510 方法论资产门控 | 通过（单测 + 实机） | `authoring gate, compile diagnostics, confirmation and background run`；早期实机「作者合约未加载」复现 | 新会话直接调 `create_workflow` |
+
+## 逐条说明
+
+### AC-501
+编译诊断格式 `{文件}:{行}:{列} {消息}` 由编译器行偏移校正保证；响应含草稿路径与「未运行任何东西」。path 字节未变 → `script_unchanged`。编译干净 → 自动进入确认（`create_workflow` 返回 `awaiting_confirmation`）。
+
+### AC-502
+确认载荷字段：`phases`（同名合并、`loop` 标记）、`edges`（数据流推断，见 D21）、`commands`（literal 去重）、`script`（提交原文）、`runName`、`maxConcurrency`、`subagentModel`。实机确认卡另见 2026-11-30 的 `dwfcfm-…` 记录。
+
+### AC-503
+有两条证据：① 同名 ask 字节未变 → 缓存；改一条 → 只活跑改动的那条（`from` 计数）；② 修订后的首个 live `world.run` 关闭缓存（比 PRD 更保守，见 D15）。操作二（插值失效与下游失效）与操作三的「曾读过世界的子代理转活跑」未逐条断言。
+
+### AC-504
+1/2/4 有测试；3（类型不符的诊断锚点）在 `a compiled body failure keeps the hole waiting` 中覆盖；5（`hole_not_waiting`）由 service 返回错误，未单独断言；6（9011）与 7（循环内同名 hole）未做。
+
+### AC-506
+| 态 | 证据 |
+| --- | --- |
+| completed | 多数用例终态 |
+| errored | `a completed run is readable…` 之外的 errored 用例 + amend 修复路径 |
+| stopped:user | `stopping the run voids its open question` |
+| stopped:model / interrupted | 未构造 |
+| stopped:provider | `a deterministic provider failure stops the run with a fix block` |
+| superseded | amend 用例断言 predecessor 变 superseded |
+
+### AC-507
+四段呈现与 primary 置顶有单测；2026-12-01 的实机冒烟（`dwfrun-26d30f9f13d8`）确认数据形状齐全（四字段 + 五字段 finding），但宿主进程加载的是报告渲染提交之前的构建，通知仍输出 JSON——**待重启后复验**。「停止时已 report 条目全进通知」由 notice 的 reported items 块承载，未单独断言；resume 去重由 journal 的 `report` 计数在 `replay` 用例中间接覆盖。
+
+### AC-508
+第 1–5 项有单测；第 6 项（`pendingQuestions` 兜底）由 `get_workflow_run` 快照字段承载，实机 escalation run 的快照含待答问题。
+
+### AC-509
+瞬态两次后成功、确定性 → stopped:provider、20 分钟提示恰一次、ContextLimit 可捕获，均有单测（假 provider 错误）。未接真实 provider 桩。
+
+### AC-510
+authoring 门控在 `apply` 注册的工具里统一检查；`saved` 来源运行的红线（唯一例外）**尚未实现**——当前 `create_workflow { saved }` 同样要求先加载合约（与 AC-510 的例外不符）。
+
+## 待验收（无法在本机自动完成的项）
+
+1. **AC-503 操作二/三**：需要在脚本里构造 `PASS` 插值与「子代理写文件」再 amend，逐条看缓存命中数。
+2. **AC-506 的 stopped:model / interrupted**：需要宿主主 agent 停止与进程退出两个真实条件。
+3. **AC-509 限流**：需要真实 provider 桩或可注入的限流响应。
+4. **跨 provider 的 amend 强制确认**（FR-329.3）：需要两个 provider 的模型配置。
+5. **provider 等待徽标的视觉确认**：需真实限流时看面板。
