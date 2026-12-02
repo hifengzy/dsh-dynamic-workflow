@@ -32,6 +32,7 @@
 
 - 位置：输入框下方状态行（原生统计读数之后），空闲显示 `● 工作流 · 待运行`，运行中显示 `● 工作流 · <phase>`；可点开浮层，浮层含阶段时间轴、责任人 chip、artifact（打开/复制路径）、仪表盘（metrics/table/board/chart）与折叠 log，运行中有「停止」。
 - 阶段详情：点击时间轴节点在右侧栏新开「阶段 · <name>」标签页，展示该阶段的子代理、条目（字段网格，不再显示 JSON 原文）、产物与本阶段日志；关闭阶段详情不影响运行。
+- 浮层尺寸/定位（2026-12-02 修复）：宽度回到原生 stat dialog 的 `width:max-content`（空状态约 300px，有内容最大 400px）；打开时按药丸的实测量测右对齐、底边距药丸顶边 8px 向上展开，空间不足才向下，并监听 resize/scroll/尺寸变化重算。CSS anchor 仅作兜底，避免回退到右下角遮挡药丸。
 - 视觉与交互：药丸无外边框、透明底、`radius-sm`、12px 三级文本，悬停/展开使用 `interactive-bg-hover`；浮层复用 Web UI 的 `MenuSurface` 与主题 token，CSS anchor 锚定在药丸上方，点外部或 Escape 关闭，Escape 后焦点回到药丸（2026-12-02 会话实机核对）。只接管 `kind=workflow` 且标签带 `动态工作流 ·`／`工作流 ·` 前缀的 job，避免把原生 workflow 任务当作本插件的 run；窄栏（右侧栏展开）下药丸按原生统计读数的行为裁剪/省略，不覆盖右侧上下文读数。
 - 关键坑：客户端 `ctx.get('jobs')` 返回 undefined（未声明服务不注入），必须 `ctx.inject(['jobs'], cb)`；`sidebarRight` 同理；客户端 bundle 改动后需重启 App（HMR 的 9230 通道在非 dev 模式不可用）。
 - artifact 行带**存储副本**路径（`.dsh-workflows/runs/<id>/artifacts/<id>/v<N>/…`），「打开」经 `ctx.sidebarRight.openResource('dsh-resource://file/session/<sessionId>/<path>')` 复用原生预览；另有「复制路径」。

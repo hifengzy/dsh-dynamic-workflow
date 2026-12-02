@@ -354,7 +354,7 @@ window.__ModuleLoader__.load({
       .dsh-dw-dot[data-state="done"]{background:var(--dsw-alias-state-success-primary)}
       .dsh-dw-dot[data-state="warning"]{background:var(--dsw-alias-state-warn-primary)}
       .dsh-dw-dot[data-state="error"]{background:var(--dsw-alias-state-error-primary)}
-      .dsh-dw-menu{position:fixed;z-index:1100;box-sizing:border-box;width:min(480px,calc(100vw - 24px));min-width:min(300px,calc(100vw - 24px));max-width:min(480px,calc(100vw - 24px));max-height:calc(100dvh - 12px - max(12px,var(--dsh-frame-overlay-top,12px)));padding:16px;overflow-x:hidden;overflow-y:auto;border:0;border-radius:var(--dsw-radius-lg);background:var(--dsw-specific-menu);backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);cursor:default;--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2);position-area:none;top:max(12px,var(--dsh-frame-overlay-top,12px));bottom:max(12px,calc(anchor(top) + 8px));left:max(12px,anchor(left));right:12px;position-try-fallbacks:--dsh-dw-window,--dsh-dw-below,--dsh-dw-wide-below,--dsh-dw-tall,--dsh-dw-viewport;align-self:end;justify-self:start;height:fit-content;min-height:0;margin:0}
+      .dsh-dw-menu{position:fixed;z-index:1100;box-sizing:border-box;width:max-content;min-width:min(300px,calc(100vw - 24px));max-width:min(400px,calc(100vw - 24px));max-height:calc(100dvh - 12px - max(12px,var(--dsh-frame-overlay-top,12px)));padding:16px;overflow-x:hidden;overflow-y:auto;border:0;border-radius:var(--dsw-radius-lg);background:var(--dsw-specific-menu);backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);cursor:default;--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2);position-area:none;top:max(12px,var(--dsh-frame-overlay-top,12px));bottom:max(12px,calc(anchor(top) + 8px));left:max(12px,anchor(left));right:12px;position-try-fallbacks:--dsh-dw-window,--dsh-dw-below,--dsh-dw-wide-below,--dsh-dw-tall,--dsh-dw-viewport;align-self:end;justify-self:start;height:fit-content;min-height:0;margin:0}
       .dsh-dw-menu[data-fallback="true"]{border:.5px solid var(--dsw-alias-border-l1)}
       .dsh-dw-fallback{position:absolute;right:0;bottom:calc(100% + 8px);z-index:50}
       .dsh-dw-head{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:8px;color:var(--dsw-alias-label-primary);font-weight:500}
@@ -500,8 +500,9 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Native dialog seat: CSS-anchored popover state, outside-pointer/click and
-     * Escape dismissal, mirroring the Web UI's stat dialog and job menu.
+     * Native dialog seat: measured placement above the pill (the CSS anchor is
+     * only the pre-measure fallback), outside-pointer/click and Escape
+     * dismissal, mirroring the Web UI's stat dialog and job menu.
      */
     function useDockDialog(sessionKey) {
       const [open, setOpen] = React.useState(false)
@@ -510,6 +511,72 @@ window.__ModuleLoader__.load({
       const rawId = React.useId ? React.useId() : 'fallback'
       const anchorName = '--dsh-dw-' + String(rawId).replace(/:/g, '')
       React.useEffect(() => { setOpen(false) }, [sessionKey])
+      // Place against the pill's measured rect instead of trusting the CSS
+      // anchor fallback: a tall panel next to the composer otherwise lands on
+      // the pill (the anchor chain resolves to the window fallback on some
+      // layouts). Right-align to the pill and open upward with an 8px gap.
+      const usePlacement = React.useLayoutEffect || React.useEffect
+      usePlacement(() => {
+        if (!open || typeof window === 'undefined') return undefined
+        const panel = panelRef.current
+        const root = rootRef.current
+        if (!panel || !root) return undefined
+        const place = () => {
+          const trigger = root.querySelector ? root.querySelector('.dsh-dw-pill') : null
+          if (!trigger || typeof trigger.getBoundingClientRect !== 'function') return
+          const rect = trigger.getBoundingClientRect()
+          const width = window.innerWidth
+          const height = window.innerHeight
+          if (!(rect.width > 0) || !(rect.height > 0)) return
+          const margin = 12
+          const gap = 8
+          const above = rect.top - margin - gap
+          const below = height - rect.bottom - margin - gap
+          panel.style.maxWidth = Math.min(400, width - margin * 2) + 'px'
+          const panelWidth = panel.getBoundingClientRect ? panel.getBoundingClientRect().width : 0
+          const rightEdge = Math.max(margin, Math.min(rect.right, width - margin))
+          const left = panelWidth > 0
+            ? Math.max(margin, Math.min(rightEdge - panelWidth, width - panelWidth - margin))
+            : Math.max(margin, Math.min(rect.left, width - margin))
+          panel.style.right = 'auto'
+          panel.style.left = left + 'px'
+          if (above >= 160 || above >= below) {
+            panel.style.top = 'auto'
+            panel.style.bottom = (height - rect.top + gap) + 'px'
+            panel.style.maxHeight = Math.max(120, above) + 'px'
+          } else {
+            panel.style.bottom = 'auto'
+            panel.style.top = (rect.bottom + gap) + 'px'
+            panel.style.maxHeight = Math.max(120, below) + 'px'
+          }
+          try {
+            panel.style.setProperty('position-try-fallbacks', 'none')
+          } catch {
+            // Older engines without position-try simply keep the inline sides.
+          }
+        }
+        place()
+        const frame = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(place) : 0
+        window.addEventListener('resize', place)
+        document.addEventListener('scroll', place, true)
+        let observer
+        try {
+          const trigger = root.querySelector ? root.querySelector('.dsh-dw-pill') : null
+          if (typeof ResizeObserver === 'function') {
+            observer = new ResizeObserver(() => place())
+            if (trigger !== null) observer.observe(trigger)
+            observer.observe(panel)
+          }
+        } catch {
+          // Placement is still correct for the current geometry.
+        }
+        return () => {
+          if (frame !== 0 && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame)
+          if (observer !== undefined) observer.disconnect()
+          window.removeEventListener('resize', place)
+          document.removeEventListener('scroll', place, true)
+        }
+      }, [open])
       React.useEffect(() => {
         if (!open) return undefined
         const contains = (node) => Boolean(node && (
