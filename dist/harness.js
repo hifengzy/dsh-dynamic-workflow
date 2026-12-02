@@ -274,7 +274,7 @@ export function startWorkflowJob(ctx, options) {
     try {
         const jobId = jobs.start({
             kind: 'workflow',
-            label: `动态工作流 · ${options.label}`,
+            label: `工作流 · ${options.label}`,
             owner: options.ownerId,
             run(job) {
                 progressSinks.set(options.runId, (kind, text) => {

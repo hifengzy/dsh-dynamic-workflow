@@ -32,3 +32,11 @@
 - **原因**：宿主已提供子代理、命令、问题卡片、jobs 与设置 schema，重复实现这些机制没有收益；把「第一版可安装、可实机测试」作为硬约束，优先交付完整闭环（编译→确认→真实子代理运行→通知→补洞→重放），把 amend 缓存、Eval、保存库、仪表盘渲染、escalation 明确排到第二版。
 - **影响**：PRD 中与 amend/escalation/saved/Eval 相关的 MUST 需求在第一版为 `✗` 或 `◐`，状态见 [mvp-coverage.md](mvp-coverage.md)；后续里程碑按覆盖表逐项补齐并回归。
 - **相关**：任务 `spec-decisions`、`spec-toolchain`、`m0-compile-baseline`；验证 `npm test`（14 项）与实机冒烟（见 Handoff）。
+
+## D-004 · 2026-12-02 · 输入框工作流药丸改用 DSH 原生视觉与交互
+
+- **原规则**：输入框下方状态行最左侧的「动态工作流」药丸自带圆角外边框、999px 胶囊底与固定定位浮层（带半透明遮罩），与周围 DSH 原生统计读数不是同一套视觉语言。
+- **新决定**：药丸文案改为「工作流」（Host 后台任务标签同步为 `工作流 · <name>`，客户端兼容旧的 `动态工作流 ·` 前缀）；药丸去掉外边框，采用原生 composer 读数的透明底、`--dsw-radius-sm`、12px 三级文本与悬停/展开态；浮层改用 Web UI 的 `MenuSurface` 与主题 token，CSS anchor 锚定在药丸上方，点外部或 Escape 关闭，不再使用遮罩层。药丸插入原生统计读数之后（`order: 2`）。
+- **原因**：DSH 原生输入框胶囊由 `StatsPills`、`JobListAction` 等组件定义；复用同一组 primitive 和 token 才能在明暗主题、字号缩放和窄屏下保持一致，并避免自造浮层的层级与关闭行为。
+- **影响**：`client.js` 的运行面板渲染层重写；`src/harness.ts` 的后台任务标签改为 `工作流 ·`；浮层内容结构（phase、子代理、artifact、仪表盘、条目、log）不变；`docs/handoff.md`、`docs/delivery.md`、`docs/mvp-coverage.md` 同步更新。
+- **相关**：UI-413–419；验证：`npm test`、会话内实机点开/关闭浮层与 Escape 回归。

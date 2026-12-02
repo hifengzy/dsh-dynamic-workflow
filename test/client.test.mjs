@@ -34,6 +34,21 @@ function loadClient() {
   return contribution
 }
 
+/**
+ * Walk the stub element tree and return the composer pill trigger (the dock
+ * entry now starts with its component-local stylesheet, so the button is a
+ * descendant rather than the root).
+ */
+function findPill(node) {
+  if (node === null || typeof node !== 'object') return undefined
+  if (node.type === 'button' && node.props && String(node.props.className || '').includes('dsh-dw-pill')) return node
+  for (const child of node.children || []) {
+    const found = findPill(child)
+    if (found !== undefined) return found
+  }
+  return undefined
+}
+
 function fakeContext({ withJobs = false } = {}) {
   const registrations = []
   const injected = []
@@ -111,7 +126,7 @@ test('the run panel registers on the composer dock when the jobs service exists'
   const dock = registrations.find((entry) => entry.spec.name === 'conversation.composer.dock')
   assert.ok(dock !== undefined)
   assert.equal(dock.spec.id, 'dynamic-workflow-run')
-  assert.equal(dock.spec.order, 1)
+  assert.equal(dock.spec.order, 2)
   const face = dock.spec.inject()
   assert.equal(typeof face.watchRows, 'function')
   assert.equal(typeof face.observe, 'function')
@@ -174,22 +189,43 @@ test('the run panel renders a status pill for this session job', () => {
     'workflow-1': { text: '[manifest] 取证|汇总\n[agent] 调研员 busy\n普通日志' },
   }
   const source = { getSnapshot: () => ({ rows, observed }), subscribe: () => () => undefined }
-  const pill = Panel({ sessionId: 'session-1', jobsSource: source, watchRows: () => () => undefined, observe: () => () => undefined })
-  assert.equal(pill.type, 'button')
+  const tree = Panel({ sessionId: 'session-1', jobsSource: source, watchRows: () => () => undefined, observe: () => () => undefined })
+  const pill = findPill(tree)
+  assert.ok(pill !== undefined)
   const text = JSON.stringify(pill)
-  assert.match(text, /动态工作流/)
+  assert.match(text, /工作流/)
   assert.match(text, /汇总/)
 
   // Another session still sees the watched workflow job (the native roster is shared).
   const otherSession = Panel({ sessionId: 'session-2', jobsSource: source, watchRows: () => () => undefined, observe: () => () => undefined })
-  assert.equal(otherSession.type, 'button')
-  assert.match(JSON.stringify(otherSession), /汇总/)
+  const otherPill = findPill(otherSession)
+  assert.ok(otherPill !== undefined)
+  assert.match(JSON.stringify(otherPill), /汇总/)
 
   // With no workflow job anywhere, the marker stays discoverable.
   const emptySource = { getSnapshot: () => ({ rows: {}, observed: {} }), subscribe: () => () => undefined }
   const empty = Panel({ sessionId: 'session-3', jobsSource: emptySource, watchRows: () => () => undefined, observe: () => () => undefined })
-  assert.equal(empty.type, 'button')
-  assert.match(JSON.stringify(empty), /待运行/)
+  const emptyPill = findPill(empty)
+  assert.ok(emptyPill !== undefined)
+  assert.match(JSON.stringify(emptyPill), /待运行/)
+})
+
+test('the renamed host label is recognized as this plugin\'s job', () => {
+  const contribution = loadClient()
+  const { ctx, registrations } = fakeContext({ withJobs: true })
+  contribution.module.apply(ctx)
+  const Panel = registrations.find((entry) => entry.spec.name === 'conversation.composer.dock').component
+  const rows = {
+    'session-1': [
+      { id: 'workflow-2', kind: 'workflow', label: '工作流 · 竞品调研', status: 'completed', progress: '' },
+    ],
+  }
+  const source = { getSnapshot: () => ({ rows, observed: {} }), subscribe: () => () => undefined }
+  const pill = findPill(Panel({ sessionId: 'session-1', jobsSource: source, watchRows: () => () => undefined, observe: () => () => undefined }))
+  assert.ok(pill !== undefined)
+  const text = JSON.stringify(pill)
+  assert.match(text, /工作流/)
+  assert.match(text, /已完成/)
 })
 
 test('the dock marker renders even without the jobs service', () => {
@@ -198,8 +234,9 @@ test('the dock marker renders even without the jobs service', () => {
   contribution.module.apply(ctx)
   const Panel = registrations.find((entry) => entry.spec.name === 'conversation.composer.dock').component
   const marker = Panel({ sessionId: 'session-1', watchRows: () => () => undefined, observe: () => () => undefined })
-  assert.equal(marker.type, 'button')
-  assert.match(JSON.stringify(marker), /待运行/)
+  const pill = findPill(marker)
+  assert.ok(pill !== undefined)
+  assert.match(JSON.stringify(pill), /待运行/)
 })
 
 test('preset projections fold tagged report items', () => {

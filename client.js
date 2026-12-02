@@ -202,7 +202,9 @@ window.__ModuleLoader__.load({
 
     // -----------------------------------------------------------------------
     // Run panel: live workflow state for this session's run, read from the
-    // client jobs service (no plugin-private wire is invented).
+    // client jobs service (no plugin-private wire is invented). The strip and
+    // its popover reuse the Web UI's own primitives and theme tokens so they
+    // read exactly like the native composer readings around them.
     // -----------------------------------------------------------------------
     const PANEL_ID = 'dynamic-workflow-run'
     /** Resolved client jobs service; filled by the deferred `inject(['jobs'])`. */
@@ -238,11 +240,181 @@ window.__ModuleLoader__.load({
       requested: '已受理',
     }
 
-    function statusColor(status) {
-      if (status === 'completed') return '#2e9e5b'
-      if (status === 'errored') return COLORS.danger
-      if (status === 'running') return COLORS.accent
-      return COLORS.muted
+    /**
+     * The Web UI's shared primitives are platform seeds: resolving them here
+     * keeps the strip on the native surfaces instead of a lookalike. A profile
+     * without them still renders a plain fallback.
+     */
+    let webUi = {}
+    try {
+      webUi = require('@deepseek-ai/dsh-client-ui-primitives') || {}
+    } catch {
+      webUi = {}
+    }
+    const NativeStateDot = webUi.StateDot
+    const NativeTooltip = webUi.Tooltip
+    const NativeMenuSurface = webUi.MenuSurface
+    const NativeIconLayers = webUi.IconLayersOutlineRegular
+
+    /** Native state-marker vocabulary for one run status. */
+    function dotState(status) {
+      switch (status) {
+        case 'completed': return 'done'
+        case 'errored': return 'error'
+        case 'stopped':
+        case 'killed':
+        case 'superseded': return 'warning'
+        case 'running':
+        case 'requested': return 'ongoing'
+        default: return 'idle'
+      }
+    }
+
+    /** The run name the Host writes as `工作流 · <name>`, with either prefix accepted. */
+    function runName(label) {
+      const text = String(label || '').trim()
+      return text.replace(/^(?:动态工作流|工作流)\s*·\s*/, '') || '工作流'
+    }
+
+    /** Native dot when the primitive is present, a token-colored span otherwise. */
+    function stateDot(state, size, className) {
+      if (NativeStateDot) {
+        const props = { state, size, className }
+        if (size === undefined) delete props.size
+        if (className === undefined) delete props.className
+        return h(NativeStateDot, props)
+      }
+      return h('span', {
+        className: 'dsh-dw-dot' + (className ? ' ' + className : ''),
+        'data-state': state,
+        'aria-hidden': true,
+      })
+    }
+
+    /** Native tooltip wrapping one trigger; a plain child when the primitive is absent. */
+    function withTooltip(label, child, disabled) {
+      if (!NativeTooltip) return child
+      return h(NativeTooltip, {
+        label, side: 'top', portal: true, delayMs: 200, onlyWhenClipped: true, disabled,
+      }, child)
+    }
+
+    /**
+     * The strip + popover skin. Values mirror the native composer pill
+     * (StatsPills.module.css) and the native anchored menu/dialog surfaces
+     * (stat-dialog.module.css, MenuSurface, JobListAction.module.css).
+     */
+    const PANEL_CSS = `
+      .dsh-dw-anchor{display:inline-flex;min-width:0;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px))}
+      .dsh-dw-pill{display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;max-width:100%;min-height:22px;padding:1px 8px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-variant-numeric:tabular-nums;line-height:inherit;white-space:nowrap;cursor:pointer}
+      .dsh-dw-pill-label{flex:none}
+      .dsh-dw-pill-sep{flex:none;color:var(--dsw-alias-separator-primary)}
+      .dsh-dw-pill-status{min-width:0;overflow:hidden;text-overflow:ellipsis}
+      .dsh-dw-pill:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+      .dsh-dw-pill[aria-expanded="true"]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}
+      @media (hover:hover){.dsh-dw-pill:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}}
+      .dsh-dw-dot{display:inline-block;flex:none;width:7px;height:7px;border-radius:50%;corner-shape:round;background:var(--dsw-alias-state-idle-primary)}
+      .dsh-dw-dot[data-state="ongoing"]{background:var(--dsw-alias-state-business-primary)}
+      .dsh-dw-dot[data-state="done"]{background:var(--dsw-alias-state-success-primary)}
+      .dsh-dw-dot[data-state="warning"]{background:var(--dsw-alias-state-warn-primary)}
+      .dsh-dw-dot[data-state="error"]{background:var(--dsw-alias-state-error-primary)}
+      .dsh-dw-menu{position:fixed;z-index:1100;box-sizing:border-box;width:max-content;min-width:min(300px,calc(100vw - 24px));max-width:min(440px,calc(100vw - 24px));max-height:calc(100dvh - 12px - max(12px,var(--dsh-frame-overlay-top,12px)));padding:16px;overflow-x:hidden;overflow-y:auto;border:0;border-radius:var(--dsw-radius-lg);background:var(--dsw-specific-menu);backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);cursor:default;--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2);position-area:none;top:max(12px,var(--dsh-frame-overlay-top,12px));bottom:max(12px,calc(anchor(top) + 8px));left:max(12px,anchor(left));right:12px;position-try-fallbacks:--dsh-dw-window,--dsh-dw-below,--dsh-dw-wide-below,--dsh-dw-tall,--dsh-dw-viewport;align-self:end;justify-self:start;height:fit-content;min-height:0;margin:0}
+      .dsh-dw-menu[data-fallback="true"]{border:.5px solid var(--dsw-alias-border-l1)}
+      .dsh-dw-fallback{position:absolute;right:0;bottom:calc(100% + 8px);z-index:50}
+      .dsh-dw-head{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:8px;color:var(--dsw-alias-label-primary);font-weight:500}
+      .dsh-dw-title{display:inline-flex;align-items:center;gap:6px;min-width:0;font-size:12px;line-height:18px}
+      .dsh-dw-title svg{width:14px;height:14px;flex:none}
+      .dsh-dw-head-tail{display:inline-flex;flex:none;align-items:center;gap:8px}
+      .dsh-dw-head-status{display:inline-flex;align-items:center;gap:4px;color:var(--dsw-alias-label-primary);font-size:12px;font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}
+      .dsh-dw-run{margin:-2px 0 6px;overflow:hidden;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px;text-overflow:ellipsis;white-space:nowrap}
+      .dsh-dw-rule{margin-bottom:10px;border-top:.5px solid var(--dsw-alias-border-l2)}
+      .dsh-dw-section{margin-top:14px}
+      .dsh-dw-section-title{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;color:var(--dsw-alias-label-tertiary);font-size:11px;font-weight:400;line-height:16px}
+      .dsh-dw-count{color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
+      .dsh-dw-row{display:flex;align-items:center;gap:8px;min-height:26px;color:var(--dsw-alias-label-secondary)}
+      .dsh-dw-row-main{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .dsh-dw-row-tail{flex:none;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px;white-space:nowrap}
+      .dsh-dw-kind{flex:none;padding:0 5px;border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-fill-l2);color:var(--dsw-alias-label-secondary);font-size:10px;line-height:16px}
+      .dsh-dw-badge{flex:none;padding:0 5px;border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-state-business-tertiary);color:var(--dsw-alias-state-business-primary);font-size:10px;line-height:16px}
+      .dsh-dw-action{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:24px;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:11px;line-height:16px;cursor:pointer}
+      .dsh-dw-action:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+      .dsh-dw-action[disabled]{opacity:.4;cursor:default}
+      @media (hover:hover){.dsh-dw-action:hover:not([disabled]){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
+      .dsh-dw-action-danger{color:var(--dsw-alias-state-error-primary)}
+      @media (hover:hover){.dsh-dw-action-danger:hover:not([disabled]){background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 10%,transparent);color:var(--dsw-alias-state-error-primary)}}
+      .dsh-dw-notice{display:flex;align-items:center;gap:6px;margin-bottom:8px;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px}
+      .dsh-dw-artifact{margin-bottom:6px;padding:7px 8px;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-fill-l1)}
+      .dsh-dw-artifact-line{display:flex;align-items:center;gap:6px;min-width:0}
+      .dsh-dw-artifact-id{overflow:hidden;color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-mono);font-size:11px;line-height:17px;text-overflow:ellipsis;white-space:nowrap}
+      .dsh-dw-artifact-meta{margin-top:2px;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px}
+      .dsh-dw-path{margin-top:2px;overflow-wrap:anywhere;color:var(--dsw-alias-label-tertiary);font-family:var(--dsw-font-mono);font-size:10px;line-height:15px}
+      .dsh-dw-artifact-actions{display:flex;gap:4px;margin-top:4px}
+      .dsh-dw-metrics{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:6px}
+      .dsh-dw-metric{padding:6px 8px;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-fill-l1)}
+      .dsh-dw-metric-value{color:var(--dsw-alias-label-primary);font-size:14px;font-weight:500;line-height:20px;font-variant-numeric:tabular-nums}
+      .dsh-dw-metric-label{margin-top:1px;color:var(--dsw-alias-label-tertiary);font-size:10px;line-height:15px}
+      .dsh-dw-table-wrap{overflow-x:auto;--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}
+      .dsh-dw-table{width:100%;border-collapse:collapse;font-size:11px;line-height:17px}
+      .dsh-dw-table th{padding:3px 6px;border-bottom:.5px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-tertiary);font-weight:400;text-align:left}
+      .dsh-dw-table td{padding:3px 6px;border-bottom:.5px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums;vertical-align:top}
+      .dsh-dw-board{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px}
+      .dsh-dw-board-column{flex:0 0 104px;padding:5px;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-fill-l1)}
+      .dsh-dw-board-head{margin-bottom:4px;color:var(--dsw-alias-label-tertiary);font-size:10px;line-height:15px}
+      .dsh-dw-card{margin-bottom:4px;padding:3px 5px;border-radius:var(--dsw-radius-sm);background:var(--dsw-specific-menu);color:var(--dsw-alias-label-secondary);font-size:10px;line-height:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .dsh-dw-preset{margin-bottom:10px}
+      .dsh-dw-preset:last-child{margin-bottom:0}
+      .dsh-dw-preset-head{display:flex;align-items:center;gap:6px;margin-bottom:4px;color:var(--dsw-alias-label-secondary);font-size:11px;font-weight:500;line-height:16px}
+      .dsh-dw-preset-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .dsh-dw-mono{overflow-wrap:anywhere;color:var(--dsw-alias-label-secondary);font-family:var(--dsw-font-mono);font-size:10px;line-height:16px;white-space:pre-wrap;word-break:break-word}
+      .dsh-dw-log{max-height:180px;margin:0;overflow:auto;--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}
+      .dsh-dw-empty{max-width:268px;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
+      @position-try --dsh-dw-window{position-area:none;top:max(12px,var(--dsh-frame-overlay-top,12px));bottom:12px;left:12px;right:12px;margin:0;align-self:safe end;justify-self:safe end}
+      @position-try --dsh-dw-below{top:max(12px,calc(anchor(bottom) + 8px));bottom:12px;align-self:start}
+      @position-try --dsh-dw-wide-below{top:max(12px,calc(anchor(bottom) + 8px));bottom:12px;left:12px;right:12px;align-self:start;justify-self:safe end}
+      @position-try --dsh-dw-tall{position-area:none;top:max(12px,var(--dsh-frame-overlay-top,12px));bottom:12px;left:max(12px,anchor(left));right:12px;margin:0;align-self:safe start;justify-self:start}
+      @position-try --dsh-dw-viewport{position-area:none;inset:max(12px,var(--dsh-frame-overlay-top,12px)) 12px 12px;margin:0;align-self:safe start;justify-self:safe end}
+    `
+
+    /** Component-local stylesheet: unmounting the strip removes it with it. */
+    function PanelStyle() {
+      return h('style', { 'data-plugin': 'dsh-dynamic-workflow' }, PANEL_CSS)
+    }
+
+    /**
+     * Native dialog seat: CSS-anchored popover state, outside-pointer/click and
+     * Escape dismissal, mirroring the Web UI's stat dialog and job menu.
+     */
+    function useDockDialog(sessionKey) {
+      const [open, setOpen] = React.useState(false)
+      const rootRef = React.useRef ? React.useRef(null) : { current: null }
+      const panelRef = React.useRef ? React.useRef(null) : { current: null }
+      const rawId = React.useId ? React.useId() : 'fallback'
+      const anchorName = '--dsh-dw-' + String(rawId).replace(/:/g, '')
+      React.useEffect(() => { setOpen(false) }, [sessionKey])
+      React.useEffect(() => {
+        if (!open) return undefined
+        const contains = (node) => Boolean(node && (
+          (rootRef.current && rootRef.current.contains && rootRef.current.contains(node)) ||
+          (panelRef.current && panelRef.current.contains && panelRef.current.contains(node))
+        ))
+        const closeOutside = (event) => { if (!contains(event.target)) setOpen(false) }
+        const closeOnEscape = (event) => {
+          if (event.key !== 'Escape' || event.defaultPrevented) return
+          event.preventDefault()
+          setOpen(false)
+          const trigger = rootRef.current && rootRef.current.querySelector ? rootRef.current.querySelector('button') : null
+          if (trigger && typeof trigger.focus === 'function') trigger.focus()
+        }
+        document.addEventListener('pointerdown', closeOutside, true)
+        document.addEventListener('click', closeOutside, true)
+        document.addEventListener('keydown', closeOnEscape)
+        return () => {
+          document.removeEventListener('pointerdown', closeOutside, true)
+          document.removeEventListener('click', closeOutside, true)
+          document.removeEventListener('keydown', closeOnEscape)
+        }
+      }, [open])
+      return { open, setOpen, rootRef, panelRef, anchorName }
     }
 
     /**
@@ -321,49 +493,6 @@ window.__ModuleLoader__.load({
       }
     }
 
-    const panelStyles = {
-      pill: {
-        display: 'inline-flex', alignItems: 'center', gap: '6px', maxWidth: '260px',
-        padding: '3px 8px', borderRadius: '999px', border: `1px solid ${COLORS.line}`,
-        background: 'transparent', color: COLORS.text, cursor: 'pointer', fontSize: '12px',
-        overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis',
-      },
-      dot: { width: '7px', height: '7px', borderRadius: '50%', flex: '0 0 auto' },
-      backdrop: { position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.10)', zIndex: 9998 },
-      sheet: {
-        position: 'fixed', bottom: '112px', right: '16px', width: '340px', maxHeight: '60vh', overflow: 'auto',
-        zIndex: 9999, background: 'var(--dsw-alias-surface-0, #fff)', color: COLORS.text,
-        border: `1px solid ${COLORS.line}`, borderRadius: '10px', padding: '12px',
-        boxShadow: '0 8px 28px rgba(0,0,0,0.18)', fontSize: '12px', lineHeight: '1.5',
-      },
-      sheetHead: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '8px' },
-      section: { marginTop: '10px' },
-      sectionTitle: { color: COLORS.muted, fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '4px' },
-      row: { display: 'flex', alignItems: 'center', gap: '6px', padding: '2px 0' },
-      chip: {
-        display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '1px 7px', borderRadius: '999px',
-        border: `1px solid ${COLORS.line}`, fontSize: '11px', margin: '0 4px 4px 0',
-      },
-      mono: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: '11px', whiteSpace: 'pre-wrap', wordBreak: 'break-word' },
-      tileRow: { display: 'flex', flexWrap: 'wrap', gap: '6px' },
-      tile: { border: `1px solid ${COLORS.line}`, borderRadius: '8px', padding: '5px 8px', minWidth: '72px' },
-      tileValue: { fontSize: '15px', fontWeight: 600, lineHeight: 1.2 },
-      tileLabel: { color: COLORS.muted, fontSize: '10px' },
-      table: { width: '100%', borderCollapse: 'collapse', fontSize: '11px' },
-      th: { textAlign: 'left', color: COLORS.muted, fontWeight: 500, padding: '2px 4px', borderBottom: `1px solid ${COLORS.line}` },
-      td: { padding: '2px 4px', borderBottom: `1px solid ${COLORS.line}`, verticalAlign: 'top' },
-      board: { display: 'flex', gap: '6px', overflowX: 'auto' },
-      boardColumn: { flex: '0 0 96px', border: `1px solid ${COLORS.line}`, borderRadius: '8px', padding: '4px' },
-      boardHead: { color: COLORS.muted, fontSize: '10px', marginBottom: '4px' },
-      card: { border: `1px solid ${COLORS.line}`, borderRadius: '6px', padding: '2px 4px', marginBottom: '4px', fontSize: '10px' },
-      close: { border: 'none', background: 'transparent', color: COLORS.muted, cursor: 'pointer', fontSize: '14px', lineHeight: 1 },
-    }
-
-    function phaseIndex(phases, progress) {
-      if (!progress) return -1
-      return phases.indexOf(progress)
-    }
-
     let createPortal
     try {
       const reactDom = require('react-dom')
@@ -410,6 +539,11 @@ window.__ModuleLoader__.load({
       if (typeof value === 'number') return unit ? `${Number(value.toFixed(3))}${unit}` : String(Number(value.toFixed(3)))
       if (typeof value === 'object') return JSON.stringify(value)
       return unit ? `${String(value)}${unit}` : String(value)
+    }
+
+    function phaseIndex(phases, progress) {
+      if (!progress) return -1
+      return phases.indexOf(progress)
     }
 
     /**
@@ -504,25 +638,29 @@ window.__ModuleLoader__.load({
     /** Draw one declared preset from its tagged report items. */
     function renderPreset(preset, reports) {
       const data = presetData(preset, reports)
-      const head = h('div', { style: panelStyles.sectionTitle },
-        (data.spec.title || preset.id) + ' · ' + preset.kind + (data.kind === preset.kind ? '' : '') )
+      const head = h('div', { className: 'dsh-dw-preset-head' },
+        h('span', { className: 'dsh-dw-preset-title' }, data.spec.title || preset.id),
+        h('span', { className: 'dsh-dw-kind' }, preset.kind),
+      )
       let body
       if (data.metrics.length > 0) {
-        body = h('div', { style: panelStyles.tileRow }, data.metrics.map((metric) => h('div', { key: metric.label, style: panelStyles.tile },
-          h('div', { style: panelStyles.tileValue }, displayValue(metric.value, metric.unit)),
-          h('div', { style: panelStyles.tileLabel }, metric.label),
+        body = h('div', { className: 'dsh-dw-metrics' }, data.metrics.map((metric) => h('div', { key: metric.label, className: 'dsh-dw-metric' },
+          h('div', { className: 'dsh-dw-metric-value' }, displayValue(metric.value, metric.unit)),
+          h('div', { className: 'dsh-dw-metric-label' }, metric.label),
         )))
       } else if (data.columns.length > 0 && preset.kind === 'table') {
-        body = h('table', { style: panelStyles.table },
-          h('thead', null, h('tr', null, data.columns.map((column) => h('th', { key: column.field, style: panelStyles.th }, column.label || column.field)))),
-          h('tbody', null, data.rows.map((row, position) => h('tr', { key: 'row-' + position },
-            row.cells.map((cell, index) => h('td', { key: 'cell-' + index, style: panelStyles.td }, displayValue(cell, data.columns[index].unit))),
-          ))),
+        body = h('div', { className: 'dsh-dw-table-wrap' },
+          h('table', { className: 'dsh-dw-table' },
+            h('thead', null, h('tr', null, data.columns.map((column) => h('th', { key: column.field }, column.label || column.field)))),
+            h('tbody', null, data.rows.map((row, position) => h('tr', { key: 'row-' + position },
+              row.cells.map((cell, index) => h('td', { key: 'cell-' + index }, displayValue(cell, data.columns[index].unit))),
+            ))),
+          ),
         )
       } else if (data.columns.length > 0 && preset.kind === 'board') {
-        body = h('div', { style: panelStyles.board }, data.columns.map((column) => h('div', { key: column.name, style: panelStyles.boardColumn },
-          h('div', { style: panelStyles.boardHead }, column.name + ' · ' + column.cards.length),
-          column.cards.map((card) => h('div', { key: card.key, style: panelStyles.card, title: card.key }, card.title)),
+        body = h('div', { className: 'dsh-dw-board' }, data.columns.map((column) => h('div', { key: column.name, className: 'dsh-dw-board-column' },
+          h('div', { className: 'dsh-dw-board-head' }, column.name + ' · ' + column.cards.length),
+          column.cards.map((card) => h('div', { key: card.key, className: 'dsh-dw-card', title: card.key }, card.title)),
         )))
       } else if (preset.kind === 'chart' && data.points.length > 0) {
         const width = 300
@@ -535,13 +673,30 @@ window.__ModuleLoader__.load({
         const yOf = (value) => height - pad - ((value - data.yMin) / spanY) * (height - pad * 2)
         const polyline = points.map((point) => xOf(point.x) + ',' + yOf(point.y)).join(' ')
         body = h('svg', { width, height, viewBox: '0 0 ' + width + ' ' + height, style: { display: 'block' } },
-          h('polyline', { points: polyline, fill: 'none', stroke: COLORS.accent, strokeWidth: 1.5 }),
-          points.map((point, position) => h('circle', { key: 'point-' + position, cx: xOf(point.x), cy: yOf(point.y), r: 2, fill: COLORS.accent })),
+          h('polyline', { points: polyline, fill: 'none', stroke: 'var(--dsw-alias-state-business-primary)', strokeWidth: 1.5 }),
+          points.map((point, position) => h('circle', { key: 'point-' + position, cx: xOf(point.x), cy: yOf(point.y), r: 2, fill: 'var(--dsw-alias-state-business-primary)' })),
         )
       } else {
-        body = h('div', { style: panelStyles.mono }, data.items.map((item) => JSON.stringify(item)).join('\n') || '（暂无条目）')
+        body = h('div', { className: 'dsh-dw-mono' }, data.items.map((item) => JSON.stringify(item)).join('\n') || '（暂无条目）')
       }
-      return h('div', { key: 'preset-' + preset.id, style: { marginBottom: '6px' } }, head, body)
+      return h('div', { key: 'preset-' + preset.id, className: 'dsh-dw-preset' }, head, body)
+    }
+
+    /** Stop action with the native pending posture; the row disappears when the job settles. */
+    function StopButton({ onStop }) {
+      const [pending, setPending] = React.useState(false)
+      return h('button', {
+        type: 'button',
+        className: 'dsh-dw-action dsh-dw-action-danger',
+        disabled: pending,
+        onClick: () => {
+          setPending(true)
+          Promise.resolve()
+            .then(onStop)
+            .catch((error) => { console.error('[dynamic-workflow] stop failed', error) })
+            .then(() => { setPending(false) })
+        },
+      }, pending ? '停止中…' : '停止')
     }
 
     function PanelBody(props) {
@@ -550,11 +705,12 @@ window.__ModuleLoader__.load({
       const rowsBySession = (snapshot && snapshot.rows) || {}
       const observedById = (snapshot && snapshot.observed) || {}
       const sessionId = props.sessionId || (props.session && (props.session.id || props.session.sessionId))
-      const [open, setOpen] = React.useState(false)
+      const dialog = useDockDialog(sessionId)
+      const open = dialog.open
       const watched = Object.keys(rowsBySession)
       const allRows = []
       for (const id of watched) for (const row of rowsBySession[id] || []) allRows.push(row)
-      const isOurs = (row) => row.kind === 'workflow' && String(row.label || '').indexOf('动态工作流') !== -1
+      const isOurs = (row) => row.kind === 'workflow' && /^(?:动态工作流|工作流)/.test(String(row.label || ''))
       const scopedRows = (sessionId ? rowsBySession[sessionId] || [] : []).filter(isOurs)
       // The native job list keeps this session's roster open, so a workflow job
       // is visible even when this slot never learns its session id.
@@ -581,169 +737,177 @@ window.__ModuleLoader__.load({
         return (props.observe || observeVia)(sessionId, active.id)
       }, [sessionId, active && active.id])
 
-      if (!active) {
-        const idle = h('button', {
-          type: 'button',
-          style: Object.assign({}, panelStyles.pill, { padding: '1px 7px', opacity: 0.85 }),
-          'aria-label': '动态工作流（本会话暂无运行）',
-          title: '动态工作流：本会话暂无运行',
-          onClick: () => setOpen((value) => !value),
-        },
-          h('span', { style: Object.assign({}, panelStyles.dot, { background: COLORS.muted }) }),
-          h('span', null, '动态工作流'),
-          h('span', { style: { color: COLORS.muted } }, ' · 待运行'),
-        )
-        if (!open) return idle
-        const hint = h('div', { style: Object.assign({}, panelStyles.sheet, { maxHeight: '160px' }), role: 'dialog', 'aria-label': '动态工作流' },
-          h('div', { style: panelStyles.sheetHead },
-            h('strong', { style: { fontSize: '13px' } }, '动态工作流'),
-            h('button', { type: 'button', style: panelStyles.close, onClick: () => setOpen(false), 'aria-label': '关闭' }, '✕'),
-          ),
-          h('div', { style: { color: COLORS.muted } }, '本会话暂无工作流运行。用 /workflow 发起一次，运行中的 phase、子代理、条目与产物会显示在这里。'),
-        )
-        const idleLayer = h('div', null, h('div', { style: panelStyles.backdrop, onClick: () => setOpen(false) }), hint)
-        return h(React.Fragment, null, idle, createPortal ? createPortal(idleLayer, document.body) : hint)
-      }
-
-      const observed = (observedById[active.id] && observedById[active.id].text) || ''
-      const parsed = parseJobText(observed)
-      const current = active.progress || ''
+      const observed = active ? ((observedById[active.id] && observedById[active.id].text) || '') : ''
+      const parsed = active ? parseJobText(observed) : { phases: [], agents: [], artifacts: [], presets: [], reports: [], provider: '', logs: [] }
+      const current = active ? (active.progress || '') : ''
       const index = phaseIndex(parsed.phases, current)
-      const statusText = active.status === 'running'
-        ? (parsed.provider.indexOf('waiting') === 0 ? '等待 provider' : current || '运行中')
-        : (STATUS_LABEL[active.status] || active.status)
+      const statusText = !active
+        ? '待运行'
+        : active.status === 'running'
+          ? (parsed.provider.indexOf('waiting') === 0 ? '等待 provider' : current || '运行中')
+          : (STATUS_LABEL[active.status] || active.status)
+      const state = active ? dotState(active.status) : 'idle'
+      const accessibilityLabel = '工作流 · ' + statusText
 
-      const pill = h('button', {
+      const triggerButton = h('button', {
         type: 'button',
-        style: panelStyles.pill,
-        'aria-label': '动态工作流运行面板',
+        className: 'dsh-dw-pill',
+        'aria-haspopup': 'dialog',
         'aria-expanded': open,
-        onClick: () => setOpen((value) => !value),
-        title: active.label,
+        'aria-label': accessibilityLabel,
+        onClick: () => dialog.setOpen(!open),
       },
-        h('span', { style: Object.assign({}, panelStyles.dot, { background: statusColor(active.status) }) }),
-        h('span', null, '动态工作流'),
-        h('span', { style: { color: COLORS.muted } }, ' · ' + statusText),
+        stateDot(state, 10),
+        h('span', { className: 'dsh-dw-pill-label' }, '工作流'),
+        h('span', { className: 'dsh-dw-pill-sep', 'aria-hidden': true }, '·'),
+        h('span', { className: 'dsh-dw-pill-status' }, statusText),
       )
-
-      if (!open) return pill
+      const trigger = h('span', {
+        ref: dialog.rootRef,
+        className: 'dsh-dw-anchor',
+        style: { anchorName: dialog.anchorName },
+      }, withTooltip(accessibilityLabel, triggerButton, open))
 
       const sections = []
-      if (parsed.provider !== '') {
-        sections.push(h('div', { key: 'provider', style: Object.assign({}, panelStyles.row, { color: COLORS.muted }) },
-          h('span', { style: Object.assign({}, panelStyles.dot, { background: parsed.provider.indexOf('waiting') === 0 ? COLORS.accent : COLORS.muted }) }),
-          parsed.provider.indexOf('waiting') === 0 ? '等待 provider（无需行动，恢复后自动继续）' : 'provider 已恢复',
-        ))
-      }
-      if (parsed.phases.length > 0) {
-        sections.push(h('div', { key: 'phases', style: panelStyles.section },
-          h('div', { style: panelStyles.sectionTitle }, 'phase 进度'),
-          parsed.phases.map((name, position) => {
-            const done = index >= 0 ? position < index : active.status === 'completed'
-            const here = index === position
-            return h('div', { key: 'phase-' + position, style: panelStyles.row },
-              h('span', { style: { color: here ? COLORS.accent : done ? '#2e9e5b' : COLORS.muted } }, here ? '▶' : done ? '✓' : '○'),
-              h('span', null, name),
-            )
-          }),
-        ))
-      }
-      if (parsed.agents.length > 0) {
-        sections.push(h('div', { key: 'agents', style: panelStyles.section },
-          h('div', { style: panelStyles.sectionTitle }, '子代理'),
-          h('div', null, parsed.agents.map((agent) => h('span', { key: agent.name, style: panelStyles.chip },
-            h('span', { style: Object.assign({}, panelStyles.dot, { background: agent.state === 'busy' ? COLORS.accent : COLORS.muted }) }),
-            agent.name,
-            h('span', { style: { color: COLORS.muted } }, ' · ' + agent.state),
-          ))),
-        ))
-      }
-      if (parsed.artifacts.length > 0) {
-        sections.push(h('div', { key: 'artifacts', style: panelStyles.section },
-          h('div', { style: panelStyles.sectionTitle }, 'artifact'),
-          parsed.artifacts.map((artifact, position) => {
-            const label = artifact.id + ' · ' + artifact.kind + ' v' + artifact.version +
-              (artifact.primary ? ' · primary' : '') + ' · ' + artifact.bytes + 'B' +
-              (artifact.title ? ' · ' + artifact.title : '')
-            const path = artifact.artifactPath
-            const openButton = path
-              ? h('button', {
-                  key: 'open',
-                  type: 'button',
-                  style: Object.assign({}, panelStyles.chip, { cursor: 'pointer', marginLeft: '4px' }),
-                  title: '在右侧栏预览：' + path,
-                  onClick: () => openArtifact(sessionId, path),
-                }, '打开')
-              : null
-            const copyPath = path
-              ? h('button', {
-                  key: 'copy',
-                  type: 'button',
-                  style: Object.assign({}, panelStyles.chip, { cursor: 'pointer', marginLeft: '4px' }),
-                  title: '复制路径：' + path,
-                  onClick: () => {
-                    try {
-                      navigator.clipboard.writeText(path)
-                    } catch (error) {
-                      console.error('[dynamic-workflow] copy failed', error)
-                    }
-                  },
-                }, '复制路径')
-              : null
-            return h('div', { key: 'artifact-' + position, style: Object.assign({}, panelStyles.row, panelStyles.mono) }, label, openButton, copyPath)
-          }),
-        ))
-      }
-      if (parsed.presets.length > 0) {
-        sections.push(h('div', { key: 'presets', style: panelStyles.section },
-          h('div', { style: panelStyles.sectionTitle }, '仪表盘'),
-          parsed.presets.map((preset) => renderPreset(preset, parsed.reports)),
-        ))
-      }
-      if (parsed.reports.length > 0) {
-        sections.push(h('div', { key: 'reports', style: panelStyles.section },
-          h('div', { style: panelStyles.sectionTitle }, '条目（' + parsed.reports.length + '）'),
-          parsed.reports.slice(-5).map((line, position) => h('div', { key: 'report-' + position, style: Object.assign({}, panelStyles.row, panelStyles.mono) }, line)),
-        ))
-      }
-      if (parsed.logs.length > 0) {
-        sections.push(h('div', { key: 'logs', style: panelStyles.section },
-          h('div', { style: panelStyles.sectionTitle }, 'log'),
-          h('div', { style: panelStyles.mono }, parsed.logs.slice(-12).join('\n')),
-        ))
+      if (active) {
+        if (parsed.provider !== '') {
+          const waiting = parsed.provider.indexOf('waiting') === 0
+          sections.push(h('div', { key: 'provider', className: 'dsh-dw-notice' },
+            stateDot(waiting ? 'warning' : 'done', 10),
+            waiting ? '等待 provider（无需行动，恢复后自动继续）' : 'provider 已恢复',
+          ))
+        }
+        if (parsed.phases.length > 0) {
+          sections.push(h('section', { key: 'phases', className: 'dsh-dw-section' },
+            h('div', { className: 'dsh-dw-section-title' },
+              h('span', null, 'phase 进度'),
+              h('span', { className: 'dsh-dw-count' }, String(parsed.phases.length)),
+            ),
+            parsed.phases.map((name, position) => {
+              const done = index >= 0 ? position < index : active.status === 'completed'
+              const here = index === position
+              return h('div', { key: 'phase-' + position, className: 'dsh-dw-row' },
+                stateDot(here ? 'ongoing' : done ? 'done' : 'idle', 10),
+                h('span', { className: 'dsh-dw-row-main' }, name),
+                h('span', { className: 'dsh-dw-row-tail' }, here ? '进行中' : done ? '已完成' : '待执行'),
+              )
+            }),
+          ))
+        }
+        if (parsed.agents.length > 0) {
+          sections.push(h('section', { key: 'agents', className: 'dsh-dw-section' },
+            h('div', { className: 'dsh-dw-section-title' },
+              h('span', null, '子代理'),
+              h('span', { className: 'dsh-dw-count' }, String(parsed.agents.length)),
+            ),
+            parsed.agents.map((agent) => h('div', { key: agent.name, className: 'dsh-dw-row' },
+              stateDot(agent.state === 'busy' ? 'ongoing' : 'done', 10),
+              h('span', { className: 'dsh-dw-row-main' }, agent.name),
+              h('span', { className: 'dsh-dw-row-tail' }, agent.state === 'busy' ? '运行中' : '空闲'),
+            )),
+          ))
+        }
+        if (parsed.artifacts.length > 0) {
+          sections.push(h('section', { key: 'artifacts', className: 'dsh-dw-section' },
+            h('div', { className: 'dsh-dw-section-title' },
+              h('span', null, 'artifact'),
+              h('span', { className: 'dsh-dw-count' }, String(parsed.artifacts.length)),
+            ),
+            parsed.artifacts.map((artifact, position) => {
+              const path = artifact.artifactPath
+              return h('div', { key: 'artifact-' + position, className: 'dsh-dw-artifact' },
+                h('div', { className: 'dsh-dw-artifact-line' },
+                  h('span', { className: 'dsh-dw-kind' }, artifact.kind || 'artifact'),
+                  h('span', { className: 'dsh-dw-artifact-id' }, artifact.id),
+                  artifact.primary ? h('span', { className: 'dsh-dw-badge' }, 'primary') : null,
+                ),
+                h('div', { className: 'dsh-dw-artifact-meta' }, 'v' + artifact.version + ' · ' + artifact.bytes + 'B' + (artifact.title ? ' · ' + artifact.title : '')),
+                path ? h('div', { className: 'dsh-dw-path', title: path }, path) : null,
+                path ? h('div', { className: 'dsh-dw-artifact-actions' },
+                  h('button', {
+                    type: 'button',
+                    className: 'dsh-dw-action',
+                    title: '在右侧栏预览：' + path,
+                    onClick: () => openArtifact(sessionId, path),
+                  }, '打开'),
+                  h('button', {
+                    type: 'button',
+                    className: 'dsh-dw-action',
+                    title: '复制路径：' + path,
+                    onClick: () => {
+                      try {
+                        navigator.clipboard.writeText(path)
+                      } catch (error) {
+                        console.error('[dynamic-workflow] copy failed', error)
+                      }
+                    },
+                  }, '复制路径'),
+                ) : null,
+              )
+            }),
+          ))
+        }
+        if (parsed.presets.length > 0) {
+          sections.push(h('section', { key: 'presets', className: 'dsh-dw-section' },
+            h('div', { className: 'dsh-dw-section-title' }, h('span', null, '仪表盘')),
+            parsed.presets.map((preset) => renderPreset(preset, parsed.reports)),
+          ))
+        }
+        if (parsed.reports.length > 0) {
+          sections.push(h('section', { key: 'reports', className: 'dsh-dw-section' },
+            h('div', { className: 'dsh-dw-section-title' },
+              h('span', null, '条目'),
+              h('span', { className: 'dsh-dw-count' }, String(parsed.reports.length)),
+            ),
+            parsed.reports.slice(-5).map((line, position) => h('div', { key: 'report-' + position, className: 'dsh-dw-mono' }, line.raw || JSON.stringify(line.item))),
+          ))
+        }
+        if (parsed.logs.length > 0) {
+          sections.push(h('section', { key: 'logs', className: 'dsh-dw-section' },
+            h('div', { className: 'dsh-dw-section-title' }, h('span', null, 'log')),
+            h('pre', { className: 'dsh-dw-mono dsh-dw-log' }, parsed.logs.slice(-12).join('\n')),
+          ))
+        }
       }
 
-      const stop = active.status === 'running'
-        ? h('button', {
-            type: 'button',
-            style: Object.assign({}, panelStyles.chip, { cursor: 'pointer', background: 'transparent', color: COLORS.danger }),
-            onClick: async () => {
-              try {
-                await (props.killJob || killVia)(sessionId, active.id)
-              } catch (error) {
-                console.error('[dynamic-workflow] stop failed', error)
-              }
-            },
-          }, '停止')
-        : null
-      const sheet = h('div', { style: panelStyles.sheet, role: 'dialog', 'aria-label': '动态工作流运行面板' },
-        h('div', { style: panelStyles.sheetHead },
-          h('strong', { style: { fontSize: '13px' } }, String(active.label || '动态工作流')),
-          h('span', { style: { display: 'inline-flex', gap: '6px', alignItems: 'center' } }, stop,
-            h('button', { type: 'button', style: panelStyles.close, onClick: () => setOpen(false), 'aria-label': '关闭' }, '✕'),
+      const panel = h(NativeMenuSurface || 'div', {
+        ref: dialog.panelRef,
+        className: 'dsh-dw-menu',
+        'data-fallback': NativeMenuSurface ? undefined : 'true',
+        'data-status': active ? active.status : 'idle',
+        role: 'dialog',
+        'aria-label': '工作流运行面板',
+        style: { positionAnchor: dialog.anchorName },
+      },
+        h('div', { className: 'dsh-dw-head' },
+          h('span', { className: 'dsh-dw-title' },
+            NativeIconLayers ? h(NativeIconLayers, { size: 14 }) : null,
+            '工作流',
+          ),
+          h('span', { className: 'dsh-dw-head-tail' },
+            active && active.status === 'running'
+              ? h(StopButton, {
+                  onStop: () => (props.killJob || killVia)(sessionId, active.id),
+                })
+              : null,
+            h('span', { className: 'dsh-dw-head-status' },
+              stateDot(state, 10),
+              statusText,
+            ),
           ),
         ),
-        h('div', { style: Object.assign({}, panelStyles.row, { color: statusColor(active.status) }) },
-          h('span', { style: Object.assign({}, panelStyles.dot, { background: statusColor(active.status) }) }),
-          STATUS_LABEL[active.status] || active.status,
-          active.detail ? h('span', { style: { color: COLORS.muted } }, ' · ' + active.detail) : null,
-        ),
-        ...sections,
+        active ? h('div', { className: 'dsh-dw-run', title: String(active.label || '') }, runName(active.label)) : null,
+        h('div', { className: 'dsh-dw-rule', 'aria-hidden': true }),
+        active
+          ? sections
+          : h('div', { className: 'dsh-dw-empty' }, '本会话暂无工作流运行。用 /workflow 发起一次，运行中的 phase、子代理、条目与产物会显示在这里。'),
       )
-      const overlay = h('div', { style: panelStyles.backdrop, onClick: () => setOpen(false) })
-      const layer = h('div', null, overlay, sheet)
-      if (createPortal) return h(React.Fragment, null, pill, createPortal(layer, document.body))
-      return h('div', { style: { position: 'relative' } }, pill, h('div', { style: { position: 'absolute', top: '28px', right: 0, zIndex: 50 } }, sheet))
+
+      if (open) {
+        if (createPortal) return h(React.Fragment, null, trigger, createPortal(panel, document.body))
+        return h('div', { className: 'dsh-dw-anchor', style: { position: 'relative' } }, trigger, h('div', { className: 'dsh-dw-fallback' }, panel))
+      }
+      return trigger
     }
 
     /**
@@ -752,10 +916,10 @@ window.__ModuleLoader__.load({
      */
     function RunPanel(props) {
       try {
-        return PanelBody(props)
+        return h(React.Fragment, null, PanelStyle(), PanelBody(props))
       } catch (error) {
         console.error('[dynamic-workflow] panel crashed', error)
-        return h('span', { style: { fontSize: '12px', color: COLORS.danger } }, '动态工作流 · 渲染错误')
+        return h('span', { style: { fontSize: '12px', color: COLORS.danger } }, '工作流 · 渲染错误')
       }
     }
 
@@ -817,7 +981,7 @@ window.__ModuleLoader__.load({
             return ctx.slots.register({
               name: 'conversation.composer.dock',
               id: PANEL_ID,
-              order: 1,
+              order: 2,
               inject: () => ({
                 watchRows: watchRowsVia,
                 observe: observeVia,
