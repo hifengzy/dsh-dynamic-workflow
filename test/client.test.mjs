@@ -210,6 +210,40 @@ test('the run panel renders a status pill for this session job', () => {
   assert.match(JSON.stringify(emptyPill), /待运行/)
 })
 
+test('a native workflow job whose name starts with 工作流 is not captured', () => {
+  const contribution = loadClient()
+  const { ctx, registrations } = fakeContext({ withJobs: true })
+  contribution.module.apply(ctx)
+  const Panel = registrations.find((entry) => entry.spec.name === 'conversation.composer.dock').component
+  const rows = {
+    'session-1': [
+      { id: 'native-1', kind: 'workflow', label: '工作流重构', status: 'running', progress: '设计' },
+    ],
+  }
+  const source = { getSnapshot: () => ({ rows, observed: {} }), subscribe: () => () => undefined }
+  const text = JSON.stringify(findPill(Panel({ sessionId: 'session-1', jobsSource: source, watchRows: () => () => undefined, observe: () => () => undefined })))
+  assert.match(text, /待运行/)
+  assert.doesNotMatch(text, /设计/)
+})
+
+test('host failed and stopping statuses use native state markers', () => {
+  const contribution = loadClient()
+  const { ctx, registrations } = fakeContext({ withJobs: true })
+  contribution.module.apply(ctx)
+  const Panel = registrations.find((entry) => entry.spec.name === 'conversation.composer.dock').component
+  const run = (status) => {
+    const rows = { 'session-1': [{ id: 'workflow-3', kind: 'workflow', label: '工作流 · 状态映射', status, progress: '' }] }
+    const source = { getSnapshot: () => ({ rows, observed: {} }), subscribe: () => () => undefined }
+    return JSON.stringify(findPill(Panel({ sessionId: 'session-1', jobsSource: source, watchRows: () => () => undefined, observe: () => () => undefined })))
+  }
+  const failed = run('failed')
+  assert.match(failed, /出错/)
+  assert.match(failed, /"data-state":"error"/)
+  const stopping = run('stopping')
+  assert.match(stopping, /停止中/)
+  assert.match(stopping, /"data-state":"warning"/)
+})
+
 test('the renamed host label is recognized as this plugin\'s job', () => {
   const contribution = loadClient()
   const { ctx, registrations } = fakeContext({ withJobs: true })

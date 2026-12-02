@@ -232,7 +232,9 @@ window.__ModuleLoader__.load({
     let panelRendered = false
     const STATUS_LABEL = {
       running: '运行中',
+      stopping: '停止中',
       completed: '已完成',
+      failed: '出错',
       errored: '出错',
       stopped: '已停止',
       superseded: '已取代',
@@ -260,7 +262,9 @@ window.__ModuleLoader__.load({
     function dotState(status) {
       switch (status) {
         case 'completed': return 'done'
+        case 'failed':
         case 'errored': return 'error'
+        case 'stopping':
         case 'stopped':
         case 'killed':
         case 'superseded': return 'warning'
@@ -710,7 +714,7 @@ window.__ModuleLoader__.load({
       const watched = Object.keys(rowsBySession)
       const allRows = []
       for (const id of watched) for (const row of rowsBySession[id] || []) allRows.push(row)
-      const isOurs = (row) => row.kind === 'workflow' && /^(?:动态工作流|工作流)/.test(String(row.label || ''))
+      const isOurs = (row) => row.kind === 'workflow' && /^(?:动态工作流|工作流)\s*·/.test(String(row.label || ''))
       const scopedRows = (sessionId ? rowsBySession[sessionId] || [] : []).filter(isOurs)
       // The native job list keeps this session's roster open, so a workflow job
       // is visible even when this slot never learns its session id.
