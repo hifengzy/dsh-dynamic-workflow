@@ -309,11 +309,11 @@ window.__ModuleLoader__.load({
      * (stat-dialog.module.css, MenuSurface, JobListAction.module.css).
      */
     const PANEL_CSS = `
-      .dsh-dw-anchor{display:inline-flex;min-width:0;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px))}
-      .dsh-dw-pill{display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;max-width:100%;min-height:22px;padding:1px 8px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-variant-numeric:tabular-nums;line-height:inherit;white-space:nowrap;cursor:pointer}
-      .dsh-dw-pill-label{flex:none}
+      .dsh-dw-anchor{display:inline-flex;min-width:0;max-width:100%;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px))}
+      .dsh-dw-pill{display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;max-width:100%;min-width:0;min-height:22px;overflow:hidden;padding:1px 8px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-variant-numeric:tabular-nums;line-height:inherit;white-space:nowrap;cursor:pointer}
+      .dsh-dw-pill-label{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
       .dsh-dw-pill-sep{flex:none;color:var(--dsw-alias-separator-primary)}
-      .dsh-dw-pill-status{min-width:0;overflow:hidden;text-overflow:ellipsis}
+      .dsh-dw-pill-status{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
       .dsh-dw-pill:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
       .dsh-dw-pill[aria-expanded="true"]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}
       @media (hover:hover){.dsh-dw-pill:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}}
