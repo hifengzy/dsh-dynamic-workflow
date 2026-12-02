@@ -24,7 +24,7 @@ plugin_manager set_plugin      target=include:dynamic-workflow  enabled=true
 
 1. 会话输入 `/workflow`（或 `/` 菜单里的「动态工作流」行）→ 主 agent 进入创作态。
 2. 让它写一个小工作流并提交 → 弹出「动态工作流确认」卡片：phase 图、命令集、脚本全文、并发上限、artifact 列表。
-3. 选「批准运行」→ 顶栏出现后台任务，输入框下方出现 `● 动态工作流 · <phase>` 药丸；点开看 phase 时间线、子代理、artifact（可打开）、仪表盘、log。
+3. 选「批准运行」→ 顶栏出现后台任务，输入框下方出现 `● 工作流 · <phase>` 药丸；点开看 phase 时间线、子代理、artifact（可打开）、仪表盘、log。
 4. 完成通知按报告协议呈现（结论 → 发现 → 核实 → 未覆盖），primary artifact 置顶。
 
 ## 3. 功能清单
