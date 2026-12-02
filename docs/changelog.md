@@ -40,3 +40,11 @@
 - **原因**：DSH 原生输入框胶囊由 `StatsPills`、`JobListAction` 等组件定义；复用同一组 primitive 和 token 才能在明暗主题、字号缩放和窄屏下保持一致，并避免自造浮层的层级与关闭行为。
 - **影响**：`client.js` 的运行面板渲染层重写；`src/harness.ts` 的后台任务标签改为 `工作流 ·`；浮层内容结构（phase、子代理、artifact、仪表盘、条目、log）不变；`docs/handoff.md`、`docs/delivery.md`、`docs/mvp-coverage.md` 同步更新。
 - **相关**：UI-413–419；验证：`npm test`、会话内实机点开/关闭浮层与 Escape 回归。
+
+## D-005 · 2026-12-02 · 运行面板从「条目 JSON」改为阶段时间轴 + 右侧阶段详情页
+
+- **原规则**：输入框下方「工作流」浮层把运行拆成 phase 进度、子代理、artifact、仪表盘、**条目**与 log；阶段与子代理是两组平铺列表，`report` 条目只以最近的 JSON 原文展示，用户看不出某个条目属于哪个阶段，也读不懂结构化对象。
+- **新决定**：浮层主体改为「任务执行计划」垂直时间轴：每个阶段一个节点，节点视觉区分已完成／进行中／待开始／已中断，阶段下方跟随责任人子代理 chip，右侧显示 `已完成责任人/责任人总数`；顶部显示 `已完成阶段 / 总阶段` 与进度条。点击阶段在右侧栏新开独立标签页（`sidebarRightTabs` 页类型，`multiple: true`），以字段网格展示该阶段的子代理、条目、产物与日志；浮层关闭以便阅读。Host 新增 `[phase]` 与 `[phase-agents]` 进度行，analyzer 按 phase 归属字面量子代理名（FR-218 的静态最佳努力，运行时事件优先）。
+- **原因**：条目本质是阶段产出，用户需要按阶段阅读而不是读 JSON；静态 phase→agent 映射让未开始的阶段也能提前显示责任人，不必等运行事件。浮层沿用原生 token、`MenuSurface` 与 `sidebarRight` 公共路径，不新增私有 wire。
+- **影响**：`client.js` 运行面板与详情页渲染层、`src/engine/analyzer.ts`、`src/engine/types.ts`（`PhaseNode.agents?`）、`src/engine/service.ts`（`[phase]`/`[phase-agents]`）；浮层不再渲染原始「条目」段（未归入阶段的条目仍以只读卡片兜底）；`assets/AUTHORING.md` 合约版本修正为与 `package.json` 一致的 `0.1.1`；单测 68 项通过。
+- **相关**：UI-413–419、UI-502、任务 `m2-run-panel`；验证见 [handoff.md](handoff.md) 的「阶段时间轴（2026-12-02）」。

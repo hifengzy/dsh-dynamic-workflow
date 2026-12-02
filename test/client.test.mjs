@@ -52,6 +52,8 @@ function findPill(node) {
 function fakeContext({ withJobs = false } = {}) {
   const registrations = []
   const injected = []
+  const tabTypes = []
+  const openedTabs = []
   const jobs = withJobs
     ? {
         state: { getSnapshot: () => ({ rows: {}, observed: {} }), subscribe: () => () => undefined },
@@ -59,10 +61,26 @@ function fakeContext({ withJobs = false } = {}) {
         observe: () => () => undefined,
       }
     : undefined
+  const sidebarRightTabs = {
+    register(definition) {
+      tabTypes.push(definition)
+      return () => undefined
+    },
+  }
+  const sidebarRight = {
+    openTab(kind, options) {
+      openedTabs.push({ kind, options })
+      return true
+    },
+  }
   const ctx = {
-    get: (name) => (name === 'jobs' ? jobs : undefined),
+    get: (name) => (name === 'jobs' ? jobs : name === 'sidebarRight' ? sidebarRight : name === 'sidebarRightTabs' ? sidebarRightTabs : undefined),
     inject(deps, callback) {
-      if (withJobs && deps.indexOf('jobs') !== -1) callback({ jobs })
+      const inner = {}
+      if (withJobs && deps.indexOf('jobs') !== -1) inner.jobs = jobs
+      if (deps.indexOf('sidebarRightTabs') !== -1) inner.sidebarRightTabs = sidebarRightTabs
+      if (deps.indexOf('sidebarRight') !== -1) inner.sidebarRight = sidebarRight
+      if (Object.keys(inner).length > 0) callback(inner)
       return { dispose: () => undefined }
     },
     slots: {
@@ -76,7 +94,7 @@ function fakeContext({ withJobs = false } = {}) {
       },
     },
   }
-  return { ctx, registrations, injected }
+  return { ctx, registrations, injected, tabTypes, openedTabs }
 }
 
 test('client module registers the row settings panel', () => {
@@ -84,14 +102,22 @@ test('client module registers the row settings panel', () => {
   assert.equal(contribution.id, 'dsh-dynamic-workflow')
   assert.deepEqual(Array.from(contribution.module.inject), ['slots'])
 
-  const { ctx, registrations, injected } = fakeContext()
+  const { ctx, registrations, injected, tabTypes } = fakeContext()
   contribution.module.apply(ctx)
-  assert.deepEqual(injected, ['plugins.row.config', 'conversation.composer.dock'])
-  assert.equal(registrations.length, 2)
+  assert.deepEqual(injected, [
+    'plugins.row.config',
+    'sidebar.right.pane.tab',
+    'sidebar.right.pane.tab.title',
+    'conversation.composer.dock',
+  ])
+  assert.equal(registrations.length, 4)
   const { spec, component } = registrations[0]
   assert.equal(spec.name, 'plugins.row.config')
   assert.equal(spec.key, 'dsh-dynamic-workflow#dynamic-workflow')
   assert.equal(typeof component, 'function')
+  assert.equal(tabTypes.length, 1)
+  assert.equal(tabTypes[0].kind, 'dynamic-workflow-phase')
+  assert.equal(tabTypes[0].multiple, true)
 })
 
 test('the panel renders fields from the form snapshot and mutates on save', () => {
@@ -122,7 +148,12 @@ test('the run panel registers on the composer dock when the jobs service exists'
   const contribution = loadClient()
   const { ctx, registrations, injected } = fakeContext({ withJobs: true })
   contribution.module.apply(ctx)
-  assert.deepEqual(injected, ['plugins.row.config', 'conversation.composer.dock'])
+  assert.deepEqual(injected, [
+    'plugins.row.config',
+    'sidebar.right.pane.tab',
+    'sidebar.right.pane.tab.title',
+    'conversation.composer.dock',
+  ])
   const dock = registrations.find((entry) => entry.spec.name === 'conversation.composer.dock')
   assert.ok(dock !== undefined)
   assert.equal(dock.spec.id, 'dynamic-workflow-run')
@@ -173,6 +204,106 @@ test('the run reader parses the tagged job lines into panel sections', () => {
   assert.deepEqual(parsed.reports[0].item, { k: 'a', s: 'todo' })
   assert.equal(parsed.provider, 'waiting rate limit')
   assert.deepEqual(parsed.logs, ['普通日志一行'])
+})
+
+test('the run reader folds phases, declared agents and reports into a timeline', () => {
+  const contribution = loadClient()
+  const parse = contribution.module.__parseJobText
+  const derivePlan = contribution.module.__derivePlan
+  assert.equal(typeof derivePlan, 'function')
+  const parsed = JSON.parse(JSON.stringify(parse([
+    '[manifest] 并行调研|汇总|审读',
+    '[phase-agents] [{"phase":"并行调研","agents":["Claude","Codex","Gemini"]},{"phase":"汇总","agents":["分析师"]},{"phase":"审读","agents":["审查员"]}]',
+    '[phase] 并行调研',
+    '[agent] Claude busy',
+    '[agent] Claude idle',
+    '[agent] Codex busy',
+    '[agent] Codex idle',
+    '[agent] Gemini busy',
+    '[agent] Gemini idle',
+    '[report] - {"tool":"Claude"}',
+    '[phase] 汇总',
+    '[agent] 分析师 busy',
+    '正在整理三份调研结果',
+  ].join('\n'))))
+  assert.deepEqual(parsed.phases, ['并行调研', '汇总', '审读'])
+  assert.equal(parsed.timeline.length, 3)
+  assert.deepEqual(parsed.phaseAgents['并行调研'], ['Claude', 'Codex', 'Gemini'])
+  assert.equal(parsed.timeline[0].reports.length, 1, 'a report belongs to the phase it arrived in')
+  assert.equal(parsed.timeline[1].logs[0], '正在整理三份调研结果')
+
+  const plan = JSON.parse(JSON.stringify(derivePlan(parsed, { status: 'running', progress: '汇总' })))
+  assert.deepEqual(plan.phases.map((phase) => phase.state), ['done', 'active', 'pending'])
+  assert.deepEqual(plan.phases.map((phase) => phase.doneAgents), [3, 0, 0])
+  assert.deepEqual(plan.phases.map((phase) => phase.totalAgents), [3, 1, 1])
+  assert.deepEqual(plan.phases[1].agents, [{ name: '分析师', state: 'running' }])
+  assert.equal(plan.completed, 1)
+  assert.equal(plan.total, 3)
+
+  const completed = JSON.parse(JSON.stringify(derivePlan(parsed, { status: 'completed', progress: '审读' })))
+  assert.deepEqual(completed.phases.map((phase) => phase.state), ['done', 'done', 'done'])
+  assert.deepEqual(completed.phases.map((phase) => phase.doneAgents), [3, 1, 1])
+
+  // A script may return before a declared phase runs; it must stay pending.
+  const early = JSON.parse(JSON.stringify(derivePlan(parsed, { status: 'completed', progress: '汇总' })))
+  assert.deepEqual(early.phases.map((phase) => phase.state), ['done', 'done', 'pending'])
+
+  // The registry maps a stopped producer to `completed`; its detail still wins.
+  const stopped = JSON.parse(JSON.stringify(derivePlan(parsed, { status: 'completed', detail: 'stopped', progress: '汇总' })))
+  assert.deepEqual(stopped.phases.map((phase) => phase.state), ['done', 'interrupted', 'pending'])
+
+  // Settlement clears the progress line, so the last tagged phase is used.
+  const settled = JSON.parse(JSON.stringify(derivePlan(parsed, { status: 'completed', detail: 'stopped' })))
+  assert.deepEqual(settled.phases.map((phase) => phase.state), ['done', 'interrupted', 'pending'])
+})
+
+test('the phase detail page renders readable report fields for its phase', () => {
+  const contribution = loadClient()
+  const { ctx, registrations } = fakeContext({ withJobs: true })
+  contribution.module.apply(ctx)
+  const body = registrations.find((entry) => entry.spec.name === 'sidebar.right.pane.tab').component
+  const title = registrations.find((entry) => entry.spec.name === 'sidebar.right.pane.tab.title').component
+  const lines = [
+    '[manifest] 汇总|审读',
+    '[phase-agents] [{"phase":"汇总","agents":["分析师"]}]',
+    '[phase] 汇总',
+    '[agent] 分析师 busy',
+    '正在整理三份调研结果',
+    '[report] - {"结论":"Claude 更稳","候选":[{"name":"Claude","score":9}],"说明":"综合排序"}',
+  ].join('\n')
+  const source = {
+    getSnapshot: () => ({
+      rows: { 'session-1': [{ id: 'job-1', kind: 'workflow', label: '工作流 · 选型', status: 'running', progress: '汇总' }] },
+      observed: { 'job-1': { text: lines } },
+    }),
+    subscribe: () => () => undefined,
+  }
+  const info = () => ({
+    sidebar: { expanded: true, fullscreen: false },
+    panel: { id: 'pane-1', isFloating: false },
+    tab: {
+      id: 'tab-1', kind: 'dynamic-workflow-phase', title: '阶段', contentId: 'sidebar://x',
+      navigation: { address: 'sidebar://x', params: { jobId: 'job-1', phase: '汇总' }, revision: 1 },
+      signal: new AbortController().signal, visible: true, actions: {},
+    },
+  })
+  const props = {
+    sessionId: 'session-1',
+    jobsSource: () => source,
+    observe: () => () => undefined,
+    openArtifact: () => true,
+    useTabInfo: info,
+  }
+  const outer = body(props)
+  const tree = outer.type(outer.props)
+  const text = JSON.stringify(tree)
+  assert.match(text, /汇总/)
+  assert.match(text, /责任人/)
+  assert.match(text, /分析师/)
+  assert.match(text, /任务条目/)
+  assert.match(text, /Claude 更稳/)
+  assert.match(text, /综合排序/)
+  assert.equal(title({ useTabInfo: info }), '阶段 · 汇总')
 })
 
 test('the run panel renders a status pill for this session job', () => {

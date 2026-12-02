@@ -561,7 +561,7 @@
       "stage": "m2",
       "title": "M2 运行中面板完整形态",
       "summary": "phase 进度、子代理卡片、log 流、report 条目随到随显且重放不重复。",
-      "detail": "输入框下方药丸（空闲/运行/完成，可停止）+ 展开面板：phase 时间线、子代理卡片、artifact 清单（复制路径）、preset 仪表盘（metrics/table/board/chart 折线）、条目与 log。数据经 client jobs 服务与 Host 写入的带标签行（D19）；客户端服务必须 ctx.inject(['jobs']) 延迟注入。实机验收通过。",
+      "detail": "输入框下方药丸（空闲/运行/完成，可停止）+ 展开面板：阶段时间轴（节点四态、责任人 chip、已完成/总数、进度条）、点击阶段在右侧栏新开独立详情标签页（子代理、条目字段网格、产物、本阶段日志）、artifact 清单（复制路径）、preset 仪表盘（metrics/table/board/chart 折线）、折叠 log。数据经 client jobs 服务与 Host 写入的带标签行（D19，新增 [phase]/[phase-agents]）；客户端服务必须 ctx.inject(['jobs']) 延迟注入。时间轴与详情页单测通过，实机点击验收待重启 App 后复验。",
       "status": "done",
       "basis": "documented",
       "human": {

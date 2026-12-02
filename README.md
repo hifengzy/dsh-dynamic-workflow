@@ -59,9 +59,10 @@ parallel leaves, human approval, and a receipt**.
 - **Human-in-the-loop without freezing the run.** A stuck subagent escalates a
   question; other branches keep working. A hole in the script pauses one branch
   until you fill it, then the same run continues.
-- **A live panel and a real report.** Phase timeline, subagent cards, log stream,
-  artifacts you can open in the preview sidebar, and metrics/table/board/chart
-  dashboards driven by `report()`. The completion notice follows the report
+- **A live panel and a real report.** A phase timeline with node states and
+  responsible-agent chips, a per-phase detail tab in the right sidebar (reports
+  as field grids instead of raw JSON), a log stream, artifacts you can open in the
+  preview sidebar, and metrics/table/board/chart dashboards driven by `report()`. The completion notice follows the report
   protocol: conclusion → findings with evidence and severity → what was verified
   → what was not covered, with the primary artifact first.
 - **Provider failures handled outside the script.** Transient rate limits retry
@@ -218,8 +219,9 @@ Settings live on the plugin row page: `commandName`, `confirmation`
   it; `amend` imports it as a revision cache; report items and dashboards survive
   replay.
 - The run panel reads the same job stream as the native task list, so there is no
-  plugin-private wire: a pill under the composer opens phases, subagents,
-  artifacts, dashboards, and logs.
+  plugin-private wire: a pill under the composer opens the phase timeline,
+  responsible-agent chips, artifacts, dashboards, and folded logs; clicking a phase
+  opens its own detail tab in the right sidebar.
 
 ## Docs
 

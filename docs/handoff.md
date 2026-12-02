@@ -4,10 +4,10 @@
 
 - 2026-11-30：完成项目初始化（HDD 工作流、主文档复用合稿 PRD、计划与画布），并**完成第一版 DSH 插件 MVP**。
 - 交付形态：`dsh-dynamic-workflow`（Host bundle + Client 设置面板），TypeScript 源码在 `src/`，构建产物 `dist/` 入库，已通过 `plugin_manager` 安装进 desktop profile（entry `include:dynamic-workflow`，`fiberPhase: active`）。
-- 第一版能力：`/workflow` 斜杠命令 → 作者合约加载 → `create_workflow` 编译（strict + facade 单源 + 15 类静态诊断）→ 确认（问题卡片或对话确认）→ 后台 job 运行（真实子代理、`world.run`、`files`/`git`、`report`、`artifact.file/markdown`、`phase`、`log`、`channel`/`future`）→ 落定通知；运行中 `fill_workflow_hole` 生长（同 run、journal 重放）；运行面板（会话头药丸：phase 时间线/子代理/条目/artifact 清单/log 尾部，数据来自 client jobs 服务）、`eval_workflow_snippet` 试车台、`save_workflow`/`list_saved_workflows` 保存库（含 `create_workflow {saved}`）、`amend_workflow` 修订（前代 superseded、导入缓存、新 run id + `resumedFrom`、`script_unchanged`、原地调参）；escalation（`escalate_workflow_question` / `resolve_workflow_question`、三次上限、无超时、快照兜底）；`get/list/resume/stop` 查询与控制；插件详情页设置面板（6 个实时设置项）。
+- 第一版能力：`/workflow` 斜杠命令 → 作者合约加载 → `create_workflow` 编译（strict + facade 单源 + 15 类静态诊断）→ 确认（问题卡片或对话确认）→ 后台 job 运行（真实子代理、`world.run`、`files`/`git`、`report`、`artifact.file/markdown`、`phase`、`log`、`channel`/`future`）→ 落定通知；运行中 `fill_workflow_hole` 生长（同 run、journal 重放）；运行面板（输入框药丸：阶段时间轴/责任人 chip/阶段详情右侧标签页/artifact 清单/折叠 log，数据来自 client jobs 服务与带标签进度行）、`eval_workflow_snippet` 试车台、`save_workflow`/`list_saved_workflows` 保存库（含 `create_workflow {saved}`）、`amend_workflow` 修订（前代 superseded、导入缓存、新 run id + `resumedFrom`、`script_unchanged`、原地调参）；escalation（`escalate_workflow_question` / `resolve_workflow_question`、三次上限、无超时、快照兜底）；`get/list/resume/stop` 查询与控制；插件详情页设置面板（6 个实时设置项）。
 - 决策落定：`docs/decisions-mvp.md`（D1–D14）记录技术栈、确认窗、沙箱、journal、存储、子代理、通知、设置项与 MVP 边界；决策日志追加 D-003。
 - 覆盖表：`docs/mvp-coverage.md` 逐条对照 PRD 的 FR/UI/NFR/AC，明确 ✔ / ◐ / ✗。
-- 验证：`npm test` 14 项全通过（编译诊断行号、禁用 API、journal 重放零模型调用、hole 挂起与拼接、artifact 发布、宿主胶合层的完整闭环、命令注入、开关关闭）。实机冒烟结果见下节。
+- 验证：`npm test` 现为 68 项全通过（含编译诊断、journal 重放、hole、artifact、宿主闭环、amend/escalation、阶段时间轴与阶段详情）；实机冒烟结果见下节。
 
 ## 实机验证
 
@@ -30,7 +30,8 @@
 
 ## 运行面板（已实机验收）
 
-- 位置：输入框下方状态行（原生统计读数之后），空闲显示 `● 工作流 · 待运行`，运行中显示 `● 工作流 · <phase>`；可点开浮层，浮层含 phase 时间线、子代理、artifact（复制路径）、仪表盘（metrics/table/board/chart）、条目与 log，运行中有「停止」。
+- 位置：输入框下方状态行（原生统计读数之后），空闲显示 `● 工作流 · 待运行`，运行中显示 `● 工作流 · <phase>`；可点开浮层，浮层含阶段时间轴、责任人 chip、artifact（打开/复制路径）、仪表盘（metrics/table/board/chart）与折叠 log，运行中有「停止」。
+- 阶段详情：点击时间轴节点在右侧栏新开「阶段 · <name>」标签页，展示该阶段的子代理、条目（字段网格，不再显示 JSON 原文）、产物与本阶段日志；关闭阶段详情不影响运行。
 - 视觉与交互：药丸无外边框、透明底、`radius-sm`、12px 三级文本，悬停/展开使用 `interactive-bg-hover`；浮层复用 Web UI 的 `MenuSurface` 与主题 token，CSS anchor 锚定在药丸上方，点外部或 Escape 关闭，Escape 后焦点回到药丸（2026-12-02 会话实机核对）。只接管 `kind=workflow` 且标签带 `动态工作流 ·`／`工作流 ·` 前缀的 job，避免把原生 workflow 任务当作本插件的 run；窄栏（右侧栏展开）下药丸按原生统计读数的行为裁剪/省略，不覆盖右侧上下文读数。
 - 关键坑：客户端 `ctx.get('jobs')` 返回 undefined（未声明服务不注入），必须 `ctx.inject(['jobs'], cb)`；`sidebarRight` 同理；客户端 bundle 改动后需重启 App（HMR 的 9230 通道在非 dev 模式不可用）。
 - artifact 行带**存储副本**路径（`.dsh-workflows/runs/<id>/artifacts/<id>/v<N>/…`），「打开」经 `ctx.sidebarRight.openResource('dsh-resource://file/session/<sessionId>/<path>')` 复用原生预览；另有「复制路径」。
@@ -83,3 +84,10 @@
 - 产品层面无需再拍板第一版口径（见 decisions-mvp.md）；第二版的取舍（是否把运行面板做成 Client 页面、是否引入 SQLite journal）仍待确认。
 - 平台/权限：本机 desktop profile 可用；其他宿主（CLI/headless）未验证——`ctx.userQuestions` 与 `ctx.jobs` 缺失时会退回对话式确认与直接 follow-up 通知，但未实机验证。
 - 任务状态与依赖在 [结构化计划](plan.json) 维护，详细交互见 [画布](plan.html)。
+
+## 阶段时间轴（2026-12-02）
+
+- 浮层主体改为「任务执行计划」垂直时间轴：节点四态（已完成／进行中／待开始／已中断），阶段下跟随责任人子代理 chip，右侧 `已完成责任人/责任人总数`，顶部 `已完成阶段/总阶段` 与进度条；原始「条目」段从浮层移除，未归入阶段的条目以只读卡片兜底。
+- Host 侧新增两条带标签进度行：`[phase] <name>`（每个 phase 进入时）与 `[phase-agents] <JSON>`（批准后从 manifest 静态归属发出）。analyzer 按 phase 标记与 `ask` 调用归属字面量子代理名，写入 `PhaseNode.agents?`；运行时事件仍覆盖静态归属。旧 run 没有这两条行时，时间轴退回 manifest + `[agent]` 事件。job 结算会清空 progress，因此最后一个 `[phase]` 作为兜底；`stopped` 被 registry 映射为 `completed` 时按 job 的 `detail` 修正为「已停止/已中断」。
+- 右侧栏：客户端注册 `sidebarRightTabs` 页类型 `dynamic-workflow-phase`（`id: dsh-dynamic-workflow/phase-detail`，`multiple: true`）与 `sidebar.right.pane.tab` / `.title` 两个 keyed slot；打开参数 `{ jobId, phase, sessionId }`，详情页独立订阅 jobs 快照并按阶段过滤。页面刷新后导航参数不保留，详情页会提示重新打开，而不会猜一个阶段。
+- 验证：`npm test` 68 项全通过（新增 analyzer phase→agents、Host `[phase]`/`[phase-agents]`、client 时间轴/详情页）；`npm run typecheck` 通过；用假宿主 + 真实 `client.js` 在 Chromium 中渲染时间轴与阶段详情并截图核对（`/tmp/dwf-preview`，未入库）。**待实机复验**：客户端 bundle 改动需重启 DSH App 或重载插件后，在真实会话点开浮层/阶段标签页；当前会话的 Web GUI 不带插件热重载，本轮未在桌面 App 内完成该点击验收。

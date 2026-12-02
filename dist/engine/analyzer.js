@@ -55,6 +55,11 @@ export function analyze(source, file) {
     const agentNames = new Map();
     const holeNames = new Set();
     const phaseOccurrences = [];
+    // Phase → responsible agents. Runtime events are the source of truth once a
+    // phase runs; this static map exists so the panel can already show the agents
+    // of a phase that has not started (the confirmation graph has no runtime yet).
+    const phaseAgents = new Map();
+    const agentHandles = new Map();
     const primaryIds = new Set();
     // Data-flow attribution for the confirmation graph (UI-501): a variable bound
     // to an ask/world.run result remembers the phase that produced it, and a later
@@ -94,6 +99,28 @@ export function analyze(source, file) {
                 break;
         }
         return found;
+    };
+    const addPhaseAgent = (phase, agent) => {
+        if (phase === undefined || agent === undefined || agent.trim() === '')
+            return;
+        const agents = phaseAgents.get(phase) ?? [];
+        if (!agents.includes(agent))
+            agents.push(agent);
+        phaseAgents.set(phase, agents);
+    };
+    /** The literal agent name behind a receiver, for `a.ask(…)` and `agent("a").ask(…)`. */
+    const agentNameOf = (node) => {
+        if (node === undefined)
+            return undefined;
+        if (ts.isIdentifier(node))
+            return agentHandles.get(node.text);
+        if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'agent') {
+            return literalText(node.arguments[0]);
+        }
+        if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isNonNullExpression(node)) {
+            return agentNameOf(node.expression);
+        }
+        return undefined;
     };
     const containsStep = (node) => {
         let hit = false;
@@ -327,6 +354,7 @@ export function analyze(source, file) {
                         agentNames.set(name, node);
                         manifest.agents.push(name);
                     }
+                    addPhaseAgent(phaseAtLine(lineCol(node).line), name);
                 }
             }
             if (calleeName === 'model') {
@@ -339,18 +367,30 @@ export function analyze(source, file) {
                 }
             }
             // ask<T>: T must be a type declared in this script.
-            if (property !== undefined && property.name === 'ask' && node.typeArguments !== undefined && node.typeArguments.length > 0) {
-                const typeArg = node.typeArguments[0];
-                if (!ts.isTypeReferenceNode(typeArg) || !ts.isIdentifier(typeArg.typeName)) {
-                    report(node, '9008', 'ask<T> 的 T 必须是本脚本内以普通 interface / type 定义的具名类型');
-                }
-                else if (!declaredTypes.has(typeArg.typeName.text)) {
-                    report(node, '9008', `ask<${typeArg.typeName.text}> 的类型不是本脚本内定义的类型；用普通 interface 定义它`);
+            if (property !== undefined && property.name === 'ask') {
+                // An ask is the runtime unit of responsibility: attribute its receiver
+                // agent to the phase the call sits in, which also covers handles
+                // created before the first phase marker.
+                addPhaseAgent(phaseAtLine(lineCol(node).line), agentNameOf(property.receiver));
+                if (node.typeArguments !== undefined && node.typeArguments.length > 0) {
+                    const typeArg = node.typeArguments[0];
+                    if (!ts.isTypeReferenceNode(typeArg) || !ts.isIdentifier(typeArg.typeName)) {
+                        report(node, '9008', 'ask<T> 的 T 必须是本脚本内以普通 interface / type 定义的具名类型');
+                    }
+                    else if (!declaredTypes.has(typeArg.typeName.text)) {
+                        report(node, '9008', `ask<${typeArg.typeName.text}> 的类型不是本脚本内定义的类型；用普通 interface 定义它`);
+                    }
                 }
             }
         }
         // ---- data-flow attribution -------------------------------------------
         if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer !== undefined) {
+            const initializer = node.initializer;
+            if (ts.isCallExpression(initializer) && ts.isIdentifier(initializer.expression) && initializer.expression.text === 'agent') {
+                const name = literalText(initializer.arguments[0]);
+                if (name !== undefined && name.trim() !== '')
+                    agentHandles.set(node.name.text, name);
+            }
             const line = lineCol(node).line;
             if (containsStep(node.initializer)) {
                 const phase = phaseAtLine(line);
@@ -389,6 +429,11 @@ export function analyze(source, file) {
     };
     walk(sf, { loopDepth: 0, fnDepth: 0, inFanout: false });
     manifest.phases = mergePhases(phaseOccurrences);
+    for (const phase of manifest.phases) {
+        const agents = phaseAgents.get(phase.name);
+        if (agents !== undefined && agents.length > 0)
+            phase.agents = agents;
+    }
     manifest.edges = flowEdges.length > 0
         ? flowEdges.map((edge) => ({ from: edge.from, to: edge.to }))
         : inferEdges(manifest.phases);

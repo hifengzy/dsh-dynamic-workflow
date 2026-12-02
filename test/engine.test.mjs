@@ -272,6 +272,28 @@ return { v: ans.verdict };
   assert.deepEqual(compiled.manifest.edges, [{ from: '取数', to: '汇总' }])
 })
 
+test('the manifest attributes responsible agents to phases', () => {
+  const source = `
+const shared = agent("共用");
+phase("取数");
+const a = agent("甲");
+const ans = await a.ask("问一句");
+await shared.ask("共用先问一句");
+phase("独立");
+const b = agent("乙");
+await b.ask("另一句");
+phase("汇总");
+await shared.ask("汇总");
+return { v: ans };
+`
+  const compiled = compile(source)
+  assert.equal(compiled.ok, true, JSON.stringify(compiled.diagnostics))
+  const agentsOf = Object.fromEntries(compiled.manifest.phases.map((phase) => [phase.name, phase.agents]))
+  assert.deepEqual(agentsOf['取数'], ['甲', '共用'])
+  assert.deepEqual(agentsOf['独立'], ['乙'])
+  assert.deepEqual(agentsOf['汇总'], ['共用'])
+})
+
 test('independent phases without data flow fall back to source order', () => {
   const source = `
 phase("甲段");

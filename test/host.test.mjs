@@ -984,6 +984,9 @@ return { v };
 
   const text = fake.jobLines.join('')
   assert.match(text, /\[manifest\] 一问\|二记/, 'manifest must reach the job even though it is created after approve')
+  assert.match(text, /\[phase\] 一问/, 'the entered phase must reach the job so the timeline can segment agents')
+  assert.match(text, /\[phase\] 二记/)
+  assert.match(text, /\[phase-agents\] .*"phase":"一问".*"面板测试员"/, 'the panel receives the static phase → agent map')
   assert.match(text, /\[agent\] 面板测试员 busy/, 'the first busy state must be buffered, not lost')
   assert.match(text, /\[artifact\] panel markdown v1 1 /, 'an un-awaited artifact publish must be recorded and streamed')
   assert.match(text, /\[preset\] board1 board/)

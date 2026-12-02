@@ -40,7 +40,7 @@
 - **确定性核验。** 命令名必须是编译期字符串字面量（白名单因此可审计）；退出码是脚本分支的值，模型无法「说」过失败的测试。
 - **便宜的迭代。** `amend_workflow` 打停前代、把已落定的 ask 导入为缓存、以新 run id 重启：改一条提示，只为那一条付费。`eval_workflow_snippet` 在同一个沙箱里跑片段，不产生任何运行。
 - **不冻住 run 的人工介入。** 卡住的子代理可以 escalation 提问，其余分支照常推进；脚本里的洞只暂停那一条分支，你补完代码，同一个 run 继续。
-- **实时面板与真正的报告。** phase 时间线、子代理卡片、log 流、可在右侧栏预览的产物、由 `report()` 驱动的 metrics/table/board/chart 仪表盘；完成通知按报告协议呈现：结论 → 逐条发现（证据 + 严重度）→ 核实了什么 → 没覆盖什么，primary 产物置顶。
+- **实时面板与真正的报告。** 阶段时间轴（节点状态、责任人 chip、`已完成/总数`）、点阶段在右侧栏打开独立详情页（条目以字段网格呈现，不再读 JSON）、log 流、可在右侧栏预览的产物、由 `report()` 驱动的 metrics/table/board/chart 仪表盘；完成通知按报告协议呈现：结论 → 逐条发现（证据 + 严重度）→ 核实了什么 → 没覆盖什么，primary 产物置顶。
 - **provider 故障不进脚本。** 瞬时限流无限重试；确定性错误让 run 以 `stopped:provider` 停下并附修复指引；只有上下文超限是脚本可捕获的。
 - **可复用工作流。** 脚本存到 `workflows/<name>.dwf.ts`（随仓库提交）或 `~/.dsh/workflows/`（本机全局），之后按名带参运行，参数先校验。
 
@@ -168,7 +168,7 @@ plugin_manager set_plugin      target=include:dynamic-workflow enabled=true
 - 脚本以 TypeScript `strict` 对单一 facade（`assets/facade.d.ts`）编译，并经过静态规则（`9001`–`9016`：禁用 API、非确定性、字面量约束、洞、preset、产物）。
 - 执行在 `node:vm` 沙箱中进行，没有 `fs`/`fetch`/`process`；可用 `files`、`git`、`world.run`、`agent`、`channel`/`future`、`artifact`、`report`、`log`、`hole`、`phase`。
 - 每次 ask、命令与世界读取都落进 JSONL journal：`resume` 重放它，`amend` 把它当作修订缓存导入，report 条目与仪表盘跨重放存活。
-- 运行面板读的是与原生任务列表同源的 job 流，不新增插件私有协议：输入框下方一颗药丸，点开是 phase、子代理、产物、仪表盘与 log。
+- 运行面板读的是与原生任务列表同源的 job 流，不新增插件私有协议：输入框下方一颗药丸，点开是阶段时间轴、责任人 chip、产物、仪表盘与折叠 log；点击阶段在右侧栏新开独立详情标签页。
 
 ## 文档
 

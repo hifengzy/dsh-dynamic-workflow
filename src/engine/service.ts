@@ -386,6 +386,9 @@ export class WorkflowService {
       case 'phase':
         record.currentPhase = event.name
         for (const [name, state] of record.agents) if (state === 'busy') record.agents.set(name, 'idle')
+        // The pill reads this as its progress label; the tagged line lets the
+        // timeline rebuild which agents belong to which phase after a reload.
+        this.emitProgress(record.state.runId, 'log', `[phase] ${event.name}`)
         this.host.progress?.(record.state.runId, 'phase', event.name)
         break
       case 'report':
@@ -964,6 +967,14 @@ export class WorkflowService {
     const record = this.runs.get(runId)
     if (record === undefined) return
     this.emitProgress(runId, 'log', `[manifest] ${record.state.manifest.phases.map((phase) => phase.name).join('|')}`)
+    // Phase → agents is a static best effort from the analyzer, so the timeline
+    // can already show who owns a phase that has not started. A JSON payload
+    // survives phase names with spaces or pipes; lines from older runs simply
+    // lack it and the panel falls back to runtime agent events.
+    const declared = record.state.manifest.phases
+      .filter((phase) => phase.agents !== undefined && phase.agents.length > 0)
+      .map((phase) => ({ phase: phase.name, agents: phase.agents ?? [] }))
+    if (declared.length > 0) this.emitProgress(runId, 'log', `[phase-agents] ${JSON.stringify(declared)}`)
   }
 
   /** Exactly one stall notice per retry episode (FR-353). */

@@ -24,7 +24,7 @@ plugin_manager set_plugin      target=include:dynamic-workflow  enabled=true
 
 1. 会话输入 `/workflow`（或 `/` 菜单里的「动态工作流」行）→ 主 agent 进入创作态。
 2. 让它写一个小工作流并提交 → 弹出「动态工作流确认」卡片：phase 图、命令集、脚本全文、并发上限、artifact 列表。
-3. 选「批准运行」→ 顶栏出现后台任务，输入框下方出现 `● 工作流 · <phase>` 药丸；点开看 phase 时间线、子代理、artifact（可打开）、仪表盘、log。
+3. 选「批准运行」→ 顶栏出现后台任务，输入框下方出现 `● 工作流 · <phase>` 药丸；点开看阶段时间轴与责任人 chip；点阶段在右侧栏开独立详情页（条目字段网格、子代理、产物、日志），另含 artifact（可打开）、仪表盘、折叠 log。
 4. 完成通知按报告协议呈现（结论 → 发现 → 核实 → 未覆盖），primary artifact 置顶。
 
 ## 3. 功能清单
@@ -34,7 +34,7 @@ plugin_manager set_plugin      target=include:dynamic-workflow  enabled=true
 | 命令 | `/workflow`（菜单行「动态工作流」）；命令名可在设置里改（重启后生效） |
 | 工具 | `load_workflow_authoring`、`create_workflow`、`confirm_workflow`、`amend_workflow`、`eval_workflow_snippet`、`save_workflow`、`list_saved_workflows`、`get_workflow_run`、`list_workflow_runs`、`fill_workflow_hole`、`resume_workflow_run`、`stop_workflow_run`、`escalate_workflow_question`、`resolve_workflow_question` |
 | 引擎 | TypeScript strict 编译 + 静态规则 9001–9016、`node:vm` 沙箱、JSONL journal 重放、修订缓存、洞（hole）、通道/未来、provider 韧性、artifact 版本、preset 仪表盘 |
-| 面板 | 输入框下方药丸（空闲/运行中/等待 provider/已完成，可停止）+ 展开面板（phase 时间线、子代理卡片、artifact 打开/复制路径、metrics/table/board/chart、条目、log） |
+| 面板 | 输入框下方药丸（空闲/运行中/等待 provider/已完成，可停止）+ 展开面板（阶段时间轴、责任人 chip、进度条、artifact 打开/复制路径、metrics/table/board/chart、折叠 log）+ 右侧阶段详情标签页（字段网格条目、子代理、产物、本阶段日志） |
 | 设置 | 命令名、确认方式（问题卡片/对话）、并发上限、子代理模型、完成通知开关、作者合约门控 |
 | 数据 | `<workspace>/.dsh-workflows/`（自忽略：drafts/runs/journal/artifacts）；`workflows/<name>.dwf.ts`（项目级保存）；`~/.dsh/workflows/`（全局保存） |
 

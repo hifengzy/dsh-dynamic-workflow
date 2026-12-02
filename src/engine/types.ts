@@ -22,6 +22,13 @@ export interface PhaseNode {
   loop: boolean
   /** 1-based line of the first marker, used to place holes between phases. */
   line?: number
+  /**
+   * Literal subagent names this phase is expected to use, in first-use order.
+   * Static best effort: agents created before the marker are attributed where
+   * they are first asked. The panel uses it to draw the responsible agents of a
+   * phase that has not started yet; runtime events still win once it runs.
+   */
+  agents?: string[]
 }
 
 export interface PhaseEdge {

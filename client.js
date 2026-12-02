@@ -207,10 +207,29 @@ window.__ModuleLoader__.load({
     // read exactly like the native composer readings around them.
     // -----------------------------------------------------------------------
     const PANEL_ID = 'dynamic-workflow-run'
+    /** Right-sidebar tab type owned by this bundle: one independent page per phase. */
+    const DETAIL_TAB_ID = 'dsh-dynamic-workflow/phase-detail'
+    const DETAIL_TAB_KIND = 'dynamic-workflow-phase'
     /** Resolved client jobs service; filled by the deferred `inject(['jobs'])`. */
     let jobsService
     /** Right-sidebar navigation service, resolved lazily so previews are optional. */
     let sidebarService
+    /** Observers waiting for the deferred jobs service, so late mounts still render. */
+    const jobsAttachListeners = new Set()
+    /** Palette for decorative agent avatars; a deterministic name hash picks one. */
+    const AGENT_COLORS = ['#4d6bfe', '#ef8a21', '#8b5cf6', '#0f9f6e', '#d6538f', '#0e9fc0']
+    const PHASE_STATE_LABEL = {
+      done: '已完成',
+      active: '进行中',
+      interrupted: '已中断',
+      pending: '待开始',
+    }
+    const AGENT_STATE_LABEL = {
+      running: '运行中',
+      done: '已完成',
+      pending: '待开始',
+      interrupted: '已中断',
+    }
     function openArtifact(sessionId, artifactPath) {
       try {
         if (!sidebarService || typeof sidebarService.openResource !== 'function') return false
@@ -218,6 +237,19 @@ window.__ModuleLoader__.load({
         return true
       } catch (error) {
         console.error('[dynamic-workflow] open artifact failed', error)
+        return false
+      }
+    }
+    /** Open one phase's details in a new right-sidebar tab; false keeps the popover open. */
+    function openPhaseTab(sessionId, jobId, phase) {
+      try {
+        if (!sidebarService || typeof sidebarService.openTab !== 'function') return false
+        sidebarService.openTab(DETAIL_TAB_KIND, {
+          params: { jobId: String(jobId || ''), phase: String(phase || ''), sessionId: String(sessionId || '') },
+        })
+        return true
+      } catch (error) {
+        console.error('[dynamic-workflow] open phase detail failed', error)
         return false
       }
     }
@@ -322,7 +354,7 @@ window.__ModuleLoader__.load({
       .dsh-dw-dot[data-state="done"]{background:var(--dsw-alias-state-success-primary)}
       .dsh-dw-dot[data-state="warning"]{background:var(--dsw-alias-state-warn-primary)}
       .dsh-dw-dot[data-state="error"]{background:var(--dsw-alias-state-error-primary)}
-      .dsh-dw-menu{position:fixed;z-index:1100;box-sizing:border-box;width:max-content;min-width:min(300px,calc(100vw - 24px));max-width:min(440px,calc(100vw - 24px));max-height:calc(100dvh - 12px - max(12px,var(--dsh-frame-overlay-top,12px)));padding:16px;overflow-x:hidden;overflow-y:auto;border:0;border-radius:var(--dsw-radius-lg);background:var(--dsw-specific-menu);backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);cursor:default;--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2);position-area:none;top:max(12px,var(--dsh-frame-overlay-top,12px));bottom:max(12px,calc(anchor(top) + 8px));left:max(12px,anchor(left));right:12px;position-try-fallbacks:--dsh-dw-window,--dsh-dw-below,--dsh-dw-wide-below,--dsh-dw-tall,--dsh-dw-viewport;align-self:end;justify-self:start;height:fit-content;min-height:0;margin:0}
+      .dsh-dw-menu{position:fixed;z-index:1100;box-sizing:border-box;width:min(480px,calc(100vw - 24px));min-width:min(300px,calc(100vw - 24px));max-width:min(480px,calc(100vw - 24px));max-height:calc(100dvh - 12px - max(12px,var(--dsh-frame-overlay-top,12px)));padding:16px;overflow-x:hidden;overflow-y:auto;border:0;border-radius:var(--dsw-radius-lg);background:var(--dsw-specific-menu);backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);cursor:default;--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2);position-area:none;top:max(12px,var(--dsh-frame-overlay-top,12px));bottom:max(12px,calc(anchor(top) + 8px));left:max(12px,anchor(left));right:12px;position-try-fallbacks:--dsh-dw-window,--dsh-dw-below,--dsh-dw-wide-below,--dsh-dw-tall,--dsh-dw-viewport;align-self:end;justify-self:start;height:fit-content;min-height:0;margin:0}
       .dsh-dw-menu[data-fallback="true"]{border:.5px solid var(--dsw-alias-border-l1)}
       .dsh-dw-fallback{position:absolute;right:0;bottom:calc(100% + 8px);z-index:50}
       .dsh-dw-head{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:8px;color:var(--dsw-alias-label-primary);font-weight:500}
@@ -338,7 +370,7 @@ window.__ModuleLoader__.load({
       .dsh-dw-row{display:flex;align-items:center;gap:8px;min-height:26px;color:var(--dsw-alias-label-secondary)}
       .dsh-dw-row-main{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .dsh-dw-row-tail{flex:none;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px;white-space:nowrap}
-      .dsh-dw-kind{flex:none;padding:0 5px;border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-fill-l2);color:var(--dsw-alias-label-secondary);font-size:10px;line-height:16px}
+      .dsh-dw-kind{flex:none;padding:0 5px;border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);font-size:10px;line-height:16px}
       .dsh-dw-badge{flex:none;padding:0 5px;border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-state-business-tertiary);color:var(--dsw-alias-state-business-primary);font-size:10px;line-height:16px}
       .dsh-dw-action{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:24px;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:11px;line-height:16px;cursor:pointer}
       .dsh-dw-action:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
@@ -347,14 +379,14 @@ window.__ModuleLoader__.load({
       .dsh-dw-action-danger{color:var(--dsw-alias-state-error-primary)}
       @media (hover:hover){.dsh-dw-action-danger:hover:not([disabled]){background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 10%,transparent);color:var(--dsw-alias-state-error-primary)}}
       .dsh-dw-notice{display:flex;align-items:center;gap:6px;margin-bottom:8px;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px}
-      .dsh-dw-artifact{margin-bottom:6px;padding:7px 8px;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-fill-l1)}
+      .dsh-dw-artifact{margin-bottom:6px;padding:7px 8px;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-interactive-bg-hover)}
       .dsh-dw-artifact-line{display:flex;align-items:center;gap:6px;min-width:0}
       .dsh-dw-artifact-id{overflow:hidden;color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-mono);font-size:11px;line-height:17px;text-overflow:ellipsis;white-space:nowrap}
       .dsh-dw-artifact-meta{margin-top:2px;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px}
       .dsh-dw-path{margin-top:2px;overflow-wrap:anywhere;color:var(--dsw-alias-label-tertiary);font-family:var(--dsw-font-mono);font-size:10px;line-height:15px}
       .dsh-dw-artifact-actions{display:flex;gap:4px;margin-top:4px}
       .dsh-dw-metrics{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:6px}
-      .dsh-dw-metric{padding:6px 8px;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-fill-l1)}
+      .dsh-dw-metric{padding:6px 8px;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-interactive-bg-hover)}
       .dsh-dw-metric-value{color:var(--dsw-alias-label-primary);font-size:14px;font-weight:500;line-height:20px;font-variant-numeric:tabular-nums}
       .dsh-dw-metric-label{margin-top:1px;color:var(--dsw-alias-label-tertiary);font-size:10px;line-height:15px}
       .dsh-dw-table-wrap{overflow-x:auto;--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}
@@ -362,7 +394,7 @@ window.__ModuleLoader__.load({
       .dsh-dw-table th{padding:3px 6px;border-bottom:.5px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-tertiary);font-weight:400;text-align:left}
       .dsh-dw-table td{padding:3px 6px;border-bottom:.5px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums;vertical-align:top}
       .dsh-dw-board{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px}
-      .dsh-dw-board-column{flex:0 0 104px;padding:5px;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-fill-l1)}
+      .dsh-dw-board-column{flex:0 0 104px;padding:5px;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-interactive-bg-hover)}
       .dsh-dw-board-head{margin-bottom:4px;color:var(--dsw-alias-label-tertiary);font-size:10px;line-height:15px}
       .dsh-dw-card{margin-bottom:4px;padding:3px 5px;border-radius:var(--dsw-radius-sm);background:var(--dsw-specific-menu);color:var(--dsw-alias-label-secondary);font-size:10px;line-height:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .dsh-dw-preset{margin-bottom:10px}
@@ -372,6 +404,89 @@ window.__ModuleLoader__.load({
       .dsh-dw-mono{overflow-wrap:anywhere;color:var(--dsw-alias-label-secondary);font-family:var(--dsw-font-mono);font-size:10px;line-height:16px;white-space:pre-wrap;word-break:break-word}
       .dsh-dw-log{max-height:180px;margin:0;overflow:auto;--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}
       .dsh-dw-empty{max-width:268px;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
+      .dsh-dw-plan-meta{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 8px;min-width:0}
+      .dsh-dw-plan-meta .dsh-dw-run{flex:1;min-width:0;margin:0}
+      .dsh-dw-plan-count{flex:none;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px;font-variant-numeric:tabular-nums;white-space:nowrap}
+      .dsh-dw-progress{position:relative;height:3px;margin:0 0 12px;overflow:hidden;border-radius:999px;background:var(--dsw-alias-border-l2)}
+      .dsh-dw-progress-fill{display:block;height:100%;border-radius:999px;background:var(--dsw-alias-state-success-primary);transition:width 240ms ease}
+      .dsh-dw-timeline{display:flex;flex-direction:column;min-width:0}
+      .dsh-dw-stage-item{display:block;min-width:0}
+      .dsh-dw-stage{display:flex;align-items:stretch;gap:10px;box-sizing:border-box;width:100%;margin:0;padding:6px;border:0;border-radius:var(--dsw-radius-md);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
+      .dsh-dw-stage:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+      @media (hover:hover){.dsh-dw-stage:hover{background:var(--dsw-alias-interactive-bg-hover)}}
+      .dsh-dw-rail{display:flex;flex-direction:column;align-items:center;align-self:stretch;flex:none;width:20px}
+      .dsh-dw-node{display:inline-flex;align-items:center;justify-content:center;flex:none;box-sizing:border-box;width:20px;height:20px;border-radius:50%;font-size:10px;line-height:1;font-variant-numeric:tabular-nums}
+      .dsh-dw-node[data-state="done"]{background:var(--dsw-alias-state-success-primary);color:#fff}
+      .dsh-dw-node[data-state="active"]{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 16%,transparent)}
+      .dsh-dw-node[data-state="active"]::after{content:"";display:block;width:7px;height:7px;border-radius:50%;background:var(--dsw-alias-state-business-primary)}
+      .dsh-dw-node[data-state="pending"]{border:.5px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-tertiary);background:transparent}
+      .dsh-dw-node[data-state="interrupted"]{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 16%,transparent);color:var(--dsw-alias-state-warn-primary);font-weight:500}
+      .dsh-dw-line{flex:1;width:2px;min-height:12px;margin:3px 0;border-radius:1px;background:var(--dsw-alias-border-l2)}
+      .dsh-dw-line[data-state="done"]{background:var(--dsw-alias-state-success-primary)}
+      .dsh-dw-line[data-state="interrupted"]{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 45%,transparent)}
+      .dsh-dw-stage-main{display:flex;flex:1;flex-direction:column;gap:6px;min-width:0;padding:1px 0 9px}
+      .dsh-dw-stage-item:last-child .dsh-dw-stage-main{padding-bottom:1px}
+      .dsh-dw-stage-head{display:flex;align-items:center;gap:8px;min-width:0;min-height:20px}
+      .dsh-dw-stage-title{flex:1;min-width:0;overflow:hidden;color:var(--dsw-alias-label-primary);font-size:13px;font-weight:500;line-height:20px;text-overflow:ellipsis;white-space:nowrap}
+      .dsh-dw-stage[data-state="pending"] .dsh-dw-stage-title{color:var(--dsw-alias-label-secondary);font-weight:400}
+      .dsh-dw-stage-tail{display:inline-flex;flex:none;align-items:center;gap:4px;color:var(--dsw-alias-label-tertiary)}
+      .dsh-dw-stage-count{color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px;font-variant-numeric:tabular-nums;white-space:nowrap}
+      .dsh-dw-stage-tail svg{display:block;flex:none;color:var(--dsw-alias-label-tertiary)}
+      .dsh-dw-chips{display:flex;flex-wrap:wrap;gap:5px;min-width:0}
+      .dsh-dw-chip{display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:100%;padding:1px 8px 1px 2px;border-radius:999px;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:18px}
+      .dsh-dw-chip[data-state="pending"]{opacity:.78}
+      .dsh-dw-chip-avatar{display:inline-flex;align-items:center;justify-content:center;flex:none;width:16px;height:16px;border-radius:5px;color:#fff}
+      .dsh-dw-chip-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .dsh-dw-chip-dot{flex:none;width:5px;height:5px;border-radius:50%;background:var(--dsw-alias-state-business-primary)}
+      .dsh-dw-stage-note{overflow:hidden;color:var(--dsw-alias-state-business-primary);font-size:11px;line-height:16px;text-overflow:ellipsis;white-space:nowrap}
+      .dsh-dw-stage[data-state="interrupted"] .dsh-dw-stage-note{color:var(--dsw-alias-state-warn-primary)}
+      .dsh-dw-stage[data-state="pending"] .dsh-dw-stage-note{color:var(--dsw-alias-label-tertiary)}
+      .dsh-dw-more{display:flex;align-items:center;gap:6px;margin-top:12px;padding-top:10px;border-top:.5px solid var(--dsw-alias-border-l1)}
+      .dsh-dw-more summary{display:flex;align-items:center;gap:6px;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px;cursor:pointer;list-style:none}
+      .dsh-dw-more summary::-webkit-details-marker{display:none}
+      .dsh-dw-more[open] summary{color:var(--dsw-alias-label-secondary)}
+      .dsh-dw-more .dsh-dw-mono{margin-top:6px;max-height:180px;overflow:auto;--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}
+      .dsh-dw-other-head{margin:14px 0 6px;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px}
+      .dsh-dw-detail{box-sizing:border-box;display:flex;flex-direction:column;gap:18px;min-height:100%;padding:18px 16px 24px;overflow-y:auto;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px;--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}
+      .dsh-dw-detail-head{display:flex;flex-direction:column;gap:4px;min-width:0}
+      .dsh-dw-detail-eyebrow{color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px;font-variant-numeric:tabular-nums}
+      .dsh-dw-detail-title-row{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;min-width:0}
+      .dsh-dw-detail-title{flex:1;min-width:0;margin:0;color:var(--dsw-alias-label-primary);font-size:16px;font-weight:600;line-height:24px;overflow-wrap:anywhere}
+      .dsh-dw-detail-run{color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .dsh-dw-state-badge{display:inline-flex;flex:none;align-items:center;gap:4px;padding:1px 7px;border-radius:999px;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:18px;white-space:nowrap}
+      .dsh-dw-state-badge[data-state="done"]{background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 14%,transparent);color:var(--dsw-alias-state-success-primary)}
+      .dsh-dw-state-badge[data-state="active"]{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 14%,transparent);color:var(--dsw-alias-state-business-primary)}
+      .dsh-dw-state-badge[data-state="interrupted"]{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 16%,transparent);color:var(--dsw-alias-state-warn-primary)}
+      .dsh-dw-detail-section{display:flex;flex-direction:column;gap:8px;min-width:0}
+      .dsh-dw-detail-section-head{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--dsw-alias-label-secondary);font-size:12px;font-weight:500;line-height:18px}
+      .dsh-dw-detail-section-head .dsh-dw-count{color:var(--dsw-alias-label-tertiary);font-size:11px;font-weight:400;font-variant-numeric:tabular-nums}
+      .dsh-dw-detail-empty{padding:10px 12px;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
+      .dsh-dw-agent-row{display:flex;align-items:center;gap:8px;min-width:0;padding:6px 8px;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-interactive-bg-hover)}
+      .dsh-dw-agent-row .dsh-dw-chip-avatar{width:18px;height:18px;border-radius:6px}
+      .dsh-dw-agent-name{flex:1;min-width:0;overflow:hidden;color:var(--dsw-alias-label-primary);font-size:12px;line-height:18px;text-overflow:ellipsis;white-space:nowrap}
+      .dsh-dw-agent-state{flex:none;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px}
+      .dsh-dw-agent-state[data-state="running"]{color:var(--dsw-alias-state-business-primary)}
+      .dsh-dw-agent-state[data-state="done"]{color:var(--dsw-alias-state-success-primary)}
+      .dsh-dw-agent-state[data-state="interrupted"]{color:var(--dsw-alias-state-warn-primary)}
+      .dsh-dw-detail-item{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-interactive-bg-hover)}
+      .dsh-dw-detail-item-head{display:flex;align-items:center;gap:6px;min-width:0}
+      .dsh-dw-detail-item-index{color:var(--dsw-alias-label-tertiary);font-family:var(--dsw-font-mono);font-size:10px;line-height:16px}
+      .dsh-dw-detail-fields{display:grid;grid-template-columns:minmax(64px,max-content) minmax(0,1fr);gap:5px 12px}
+      .dsh-dw-detail-key{color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:17px;overflow-wrap:anywhere}
+      .dsh-dw-detail-value{color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;overflow-wrap:anywhere;white-space:pre-wrap}
+      .dsh-dw-detail-code{margin:0;max-height:220px;overflow:auto;color:var(--dsw-alias-label-secondary);font-family:var(--dsw-font-mono);font-size:10px;line-height:16px;white-space:pre-wrap;word-break:break-word;--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}
+      .dsh-dw-detail-list{margin:0;padding-left:18px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
+      .dsh-dw-detail-list li{overflow-wrap:anywhere}
+      .dsh-dw-detail-list li+li{margin-top:3px}
+      .dsh-dw-detail-list .dsh-dw-detail-fields{gap:2px 10px}
+      .dsh-dw-detail-fields .dsh-dw-detail-fields{grid-template-columns:minmax(48px,max-content) minmax(0,1fr);gap:2px 10px;padding:3px 0}
+      .dsh-dw-detail-fields .dsh-dw-detail-empty{padding:4px 0;background:transparent}
+      .dsh-dw-detail-text{color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;overflow-wrap:anywhere;white-space:pre-wrap}
+      .dsh-dw-detail-artifact{display:flex;align-items:center;gap:6px;min-width:0;padding:7px 9px;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-interactive-bg-hover)}
+      .dsh-dw-detail-artifact-main{flex:1;min-width:0;overflow:hidden;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;text-overflow:ellipsis;white-space:nowrap}
+      .dsh-dw-detail-artifact .dsh-dw-action{flex:none}
+      .dsh-dw-detail-title-icon{display:inline-flex;align-items:center;justify-content:center;flex:none;width:16px;height:16px;border-radius:5px;background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 15%,transparent);color:var(--dsw-alias-state-business-primary)}
+      .dsh-dw-detail-title-icon svg{display:block}
       @position-try --dsh-dw-window{position-area:none;top:max(12px,var(--dsh-frame-overlay-top,12px));bottom:12px;left:12px;right:12px;margin:0;align-self:safe end;justify-self:safe end}
       @position-try --dsh-dw-below{top:max(12px,calc(anchor(bottom) + 8px));bottom:12px;align-self:start}
       @position-try --dsh-dw-wide-below{top:max(12px,calc(anchor(bottom) + 8px));bottom:12px;left:12px;right:12px;align-self:start;justify-self:safe end}
@@ -432,27 +547,83 @@ window.__ModuleLoader__.load({
       const presets = []
       const reports = []
       const logs = []
+      const phaseAgents = Object.create(null)
+      const timeline = new Map()
+      const unassignedReports = []
       let provider = ''
+      let currentPhase = ''
+      let lastPhase = ''
+      const touchPhase = (name) => {
+        const clean = String(name || '').trim()
+        if (clean === '') return undefined
+        if (phases.indexOf(clean) === -1) phases.push(clean)
+        let entry = timeline.get(clean)
+        if (entry === undefined) {
+          entry = { name: clean, agents: [], reports: [], logs: [], artifacts: [] }
+          timeline.set(clean, entry)
+        }
+        return entry
+      }
+      const phaseEntry = (name) => {
+        const entry = touchPhase(name)
+        if (entry !== undefined && currentPhase === '') currentPhase = entry.name
+        return entry
+      }
+      const setPhaseAgent = (entry, name, state) => {
+        const existing = entry.agents.find((agent) => agent.name === name)
+        if (existing !== undefined) existing.state = state
+        else entry.agents.push({ name, state })
+      }
       for (const raw of String(text || '').split('\n')) {
         const line = raw.trim()
         if (line === '') continue
         if (line.startsWith('[manifest] ')) {
-          for (const name of line.slice(11).split('|')) if (name.trim() !== '') phases.push(name.trim())
+          for (const name of line.slice(11).split('|')) if (name.trim() !== '') touchPhase(name.trim())
+          continue
+        }
+        if (line.startsWith('[phase-agents] ')) {
+          // JSON keeps phase names with spaces or pipes intact; older runs have
+          // no such line and the timeline falls back to runtime agent events.
+          try {
+            const declared = JSON.parse(line.slice(15).trim())
+            if (Array.isArray(declared)) {
+              for (const item of declared) {
+                if (item === null || typeof item !== 'object') continue
+                const name = typeof item.phase === 'string' ? item.phase : ''
+                if (name.trim() === '' || !Array.isArray(item.agents)) continue
+                phaseAgents[name] = item.agents.filter((agent) => typeof agent === 'string' && agent !== '')
+                touchPhase(name)
+              }
+            }
+          } catch {
+            // A malformed declaration line is not worth failing the whole panel.
+          }
           continue
         }
         if (line.startsWith('[phase] ')) {
           const name = line.slice(8).trim()
-          if (name !== '' && phases.indexOf(name) === -1) phases.push(name)
+          const entry = phaseEntry(name)
+          if (entry !== undefined) {
+            currentPhase = entry.name
+            lastPhase = entry.name
+          }
           continue
         }
         if (line.startsWith('[agent] ')) {
           const rest = line.slice(8).trim()
           const space = rest.lastIndexOf(' ')
-          if (space > 0) agents.set(rest.slice(0, space), rest.slice(space + 1))
-          else agents.set(rest, 'idle')
+          const name = space > 0 ? rest.slice(0, space) : rest
+          const state = space > 0 ? rest.slice(space + 1) : 'idle'
+          agents.set(name, state)
+          if (currentPhase !== '') setPhaseAgent(phaseEntry(currentPhase), name, state)
           continue
         }
-        if (line.startsWith('[artifact] ')) { artifacts.push(parseArtifactLine(line.slice(11).trim())); continue }
+        if (line.startsWith('[artifact] ')) {
+          const artifact = parseArtifactLine(line.slice(11).trim())
+          artifacts.push(artifact)
+          if (currentPhase !== '') phaseEntry(currentPhase).artifacts.push(artifact)
+          continue
+        }
         if (line.startsWith('[preset] ')) {
           const rest = line.slice(9).trim()
           const first = rest.indexOf(' ')
@@ -481,10 +652,23 @@ window.__ModuleLoader__.load({
           } catch {
             item = itemText
           }
-          reports.push({ tag, item, raw: itemText })
+          const report = { tag, item, raw: itemText }
+          reports.push(report)
+          if (currentPhase !== '') phaseEntry(currentPhase).reports.push(report)
+          else unassignedReports.push(report)
           continue
         }
         logs.push(line)
+        if (currentPhase !== '') phaseEntry(currentPhase).logs.push(line)
+      }
+      // Declared agents that never produced a runtime event stay visible as
+      // pending responsibilities (a phase that has not started yet).
+      for (const name of Object.keys(phaseAgents)) {
+        const entry = touchPhase(name)
+        if (entry === undefined) continue
+        for (const agentName of phaseAgents[name]) {
+          if (!entry.agents.some((agent) => agent.name === agentName)) entry.agents.push({ name: agentName, state: 'pending' })
+        }
       }
       return {
         phases,
@@ -494,6 +678,86 @@ window.__ModuleLoader__.load({
         reports,
         provider,
         logs,
+        phaseAgents,
+        lastPhase,
+        timeline: phases.map((name) => timeline.get(name)),
+        unassignedReports,
+      }
+    }
+
+    /**
+     * Turn the parsed projection into the plan the timeline draws.
+     *
+     * Phase identity is the runtime progress name; agent states are the latest
+     * per-phase event, and a phase that never started shows its statically
+     * declared agents as pending. A completed phase implies all of its
+     * responsible agents finished, because the engine only advances on settle.
+     */
+    /** The job's settlement detail can be truer than its five-value status. */
+    function runStatusOf(row) {
+      if (row === undefined || row === null) return ''
+      const status = String(row.status || '')
+      if (status === 'completed' && (row.detail === 'stopped' || row.detail === 'superseded')) return row.detail
+      return status
+    }
+
+    function derivePlan(parsed, active) {
+      const status = active !== undefined && active !== null ? runStatusOf(active) : ''
+      // Settlement clears the live progress line, so the last entered phase
+      // from the tagged stream is the durable fallback (notably for stopped runs).
+      const progress = active !== undefined && active !== null && typeof active.progress === 'string' && active.progress !== ''
+        ? active.progress
+        : parsed.lastPhase || ''
+      const currentIndex = parsed.phases.indexOf(progress)
+      const completedAll = status === 'completed'
+      const interrupted = status === 'failed' || status === 'errored' || status === 'killed' || status === 'superseded' || status === 'stopping' || status === 'stopped'
+      const running = status === 'running' || status === 'requested'
+      const entries = parsed.timeline && parsed.timeline.length > 0
+        ? parsed.timeline
+        : parsed.phases.map((name) => ({ name, agents: [], reports: [], logs: [], artifacts: [] }))
+      const phases = entries.map((entry, position) => {
+        let state
+        if (completedAll) {
+          // A run can return before a declared phase was ever entered; those
+          // phases stay pending instead of being painted done. With no phase
+          // event at all (an older run), keep the historical all-done reading.
+          state = currentIndex < 0 || position <= currentIndex ? 'done' : 'pending'
+        } else if (currentIndex >= 0 && position < currentIndex) state = 'done'
+        else if (currentIndex >= 0 && position === currentIndex) state = running ? 'active' : interrupted ? 'interrupted' : 'active'
+        else state = 'pending'
+        const declared = (parsed.phaseAgents && parsed.phaseAgents[entry.name]) || []
+        const observed = new Map((entry.agents || []).map((agent) => [agent.name, agent.state]))
+        const names = []
+        for (const name of declared) if (!names.includes(name)) names.push(name)
+        for (const agent of entry.agents || []) if (!names.includes(agent.name)) names.push(agent.name)
+        const agents = names.map((name) => {
+          const raw = observed.get(name)
+          let agentState
+          if (state === 'done') agentState = 'done'
+          else if (state === 'pending') agentState = 'pending'
+          else if (state === 'interrupted') agentState = raw === 'busy' ? 'interrupted' : (raw === 'idle' || raw === 'done') ? 'done' : 'pending'
+          else agentState = raw === 'busy' ? 'running' : (raw === 'idle' || raw === 'done') ? 'done' : 'pending'
+          return { name, state: agentState }
+        })
+        return {
+          name: entry.name,
+          index: position,
+          state,
+          agents,
+          doneAgents: agents.filter((agent) => agent.state === 'done').length,
+          totalAgents: agents.length,
+          reports: entry.reports || [],
+          logs: entry.logs || [],
+          artifacts: entry.artifacts || [],
+        }
+      })
+      return {
+        phases,
+        completed: phases.filter((phase) => phase.state === 'done').length,
+        total: phases.length,
+        currentIndex,
+        running,
+        interrupted,
       }
     }
 
@@ -543,11 +807,6 @@ window.__ModuleLoader__.load({
       if (typeof value === 'number') return unit ? `${Number(value.toFixed(3))}${unit}` : String(Number(value.toFixed(3)))
       if (typeof value === 'object') return JSON.stringify(value)
       return unit ? `${String(value)}${unit}` : String(value)
-    }
-
-    function phaseIndex(phases, progress) {
-      if (!progress) return -1
-      return phases.indexOf(progress)
     }
 
     /**
@@ -633,10 +892,227 @@ window.__ModuleLoader__.load({
     function useJobsSnapshot(source) {
       const [snapshot, setSnapshot] = React.useState(() => (source && typeof source.getSnapshot === 'function' ? source.getSnapshot() : { rows: {}, observed: {} }))
       React.useEffect(() => {
-        if (!source || typeof source.subscribe !== 'function') return undefined
+        if (!source || typeof source.getSnapshot !== 'function') return undefined
+        // A reader that mounted before the deferred jobs service attached must
+        // pick up the first snapshot even when no later update arrives.
+        setSnapshot(source.getSnapshot())
+        if (typeof source.subscribe !== 'function') return undefined
         return source.subscribe(() => setSnapshot(source.getSnapshot()))
       }, [source])
       return snapshot
+    }
+
+    /** Re-render once the deferred jobs service attaches, for late-mounted readers. */
+    function useJobsAttach() {
+      const [version, setVersion] = React.useState(0)
+      React.useEffect(() => {
+        const listener = () => setVersion((value) => value + 1)
+        jobsAttachListeners.add(listener)
+        return () => { jobsAttachListeners.delete(listener) }
+      }, [])
+      return version
+    }
+
+    function robotGlyph(size) {
+      return h('svg', { width: size, height: size, viewBox: '0 0 16 16', 'aria-hidden': true, focusable: 'false' },
+        h('path', { d: 'M8 2v1.6', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round' }),
+        h('circle', { cx: 8, cy: 1.6, r: 1, fill: 'currentColor' }),
+        h('rect', { x: 2.4, y: 3.6, width: 11.2, height: 8.8, rx: 2.6, fill: 'none', stroke: 'currentColor', strokeWidth: 1.3 }),
+        h('circle', { cx: 5.9, cy: 7.9, r: 1.05, fill: 'currentColor' }),
+        h('circle', { cx: 10.1, cy: 7.9, r: 1.05, fill: 'currentColor' }),
+        h('path', { d: 'M6.2 10.7h3.6', stroke: 'currentColor', strokeWidth: 1.2, strokeLinecap: 'round' }),
+      )
+    }
+
+    function checkGlyph(size) {
+      return h('svg', { width: size, height: size, viewBox: '0 0 16 16', 'aria-hidden': true, focusable: 'false' },
+        h('path', { d: 'M4.6 8.2l2.2 2.2 4.6-4.8', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+      )
+    }
+
+    function chevronGlyph(size) {
+      return h('svg', { width: size, height: size, viewBox: '0 0 16 16', 'aria-hidden': true, focusable: 'false' },
+        h('path', { d: 'M6 4l4 4-4 4', fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+      )
+    }
+
+    function agentColor(name) {
+      const text = String(name || '')
+      let hash = 0
+      for (let index = 0; index < text.length; index += 1) hash = (hash * 31 + text.charCodeAt(index)) >>> 0
+      return AGENT_COLORS[hash % AGENT_COLORS.length]
+    }
+
+    function clipText(value, max) {
+      const clean = String(value === undefined || value === null ? '' : value).replace(/\s+/g, ' ').trim()
+      return clean.length > max ? clean.slice(0, max - 1) + '…' : clean
+    }
+
+    function AgentAvatar({ name, size }) {
+      const edge = size || 16
+      return h('span', {
+        className: 'dsh-dw-chip-avatar',
+        style: { width: edge, height: edge, background: agentColor(name) },
+        'aria-hidden': true,
+      }, robotGlyph(Math.max(10, edge - 5)))
+    }
+
+    function AgentChip({ agent }) {
+      return h('span', {
+        className: 'dsh-dw-chip',
+        'data-state': agent.state,
+        title: agent.name + ' · ' + (AGENT_STATE_LABEL[agent.state] || agent.state),
+      },
+        h(AgentAvatar, { name: agent.name }),
+        h('span', { className: 'dsh-dw-chip-name' }, agent.name),
+        agent.state === 'running' ? h('span', { className: 'dsh-dw-chip-dot', 'aria-hidden': true }) : null,
+      )
+    }
+
+    /** The one-line activity under an active (or interrupted) stage. */
+    function phaseNote(phase) {
+      if (phase.state !== 'active' && phase.state !== 'interrupted') return ''
+      const logs = phase.logs.filter((line) => line.trim() !== '')
+      if (logs.length > 0) {
+        const prefix = phase.state === 'active' ? '正在执行 · ' : '已中断 · '
+        return prefix + clipText(logs[logs.length - 1], 72)
+      }
+      if (phase.state === 'interrupted') return '已中断'
+      const running = phase.agents.filter((agent) => agent.state === 'running').map((agent) => agent.name)
+      return running.length > 0 ? '正在执行 · ' + clipText(running.join('、'), 48) : '正在执行'
+    }
+
+    function PhaseNodeMark({ phase }) {
+      if (phase.state === 'done') return h('span', { className: 'dsh-dw-node', 'data-state': 'done', 'aria-hidden': true }, checkGlyph(11))
+      if (phase.state === 'active') return h('span', { className: 'dsh-dw-node', 'data-state': 'active', 'aria-hidden': true })
+      if (phase.state === 'interrupted') return h('span', { className: 'dsh-dw-node', 'data-state': 'interrupted', 'aria-hidden': true }, '!')
+      return h('span', { className: 'dsh-dw-node', 'data-state': 'pending', 'aria-hidden': true }, String(phase.index + 1))
+    }
+
+    function PlanProgress({ completed, total }) {
+      const percent = total > 0 ? Math.round((completed / total) * 100) : 0
+      return h('div', {
+        className: 'dsh-dw-progress',
+        role: 'progressbar',
+        'aria-label': '阶段完成进度',
+        'aria-valuemin': 0,
+        'aria-valuemax': total,
+        'aria-valuenow': completed,
+      }, h('span', { className: 'dsh-dw-progress-fill', style: { width: percent + '%' } }))
+    }
+
+    function PhaseTimeline({ plan, onOpen }) {
+      return h('div', { className: 'dsh-dw-timeline', role: 'list' },
+        plan.phases.map((phase) => {
+          const note = phaseNote(phase)
+          const last = phase.index === plan.phases.length - 1
+          const stateLabel = PHASE_STATE_LABEL[phase.state] || phase.state
+          return h('div', {
+            key: 'phase-' + phase.index,
+            className: 'dsh-dw-stage-item',
+            role: 'listitem',
+          },
+            h('button', {
+              type: 'button',
+              className: 'dsh-dw-stage',
+              'data-state': phase.state,
+              title: '查看「' + phase.name + '」的阶段详情',
+              'aria-label': phase.name + ' · ' + stateLabel + ' · ' + phase.doneAgents + '/' + phase.totalAgents + ' 个责任人已完成',
+              onClick: () => onOpen(phase),
+            },
+              h('span', { className: 'dsh-dw-rail', 'aria-hidden': true },
+                h(PhaseNodeMark, { phase }),
+                last ? null : h('span', { className: 'dsh-dw-line', 'data-state': phase.state === 'done' ? 'done' : phase.state === 'interrupted' ? 'interrupted' : 'idle' }),
+              ),
+              h('span', { className: 'dsh-dw-stage-main' },
+                h('span', { className: 'dsh-dw-stage-head' },
+                  h('span', { className: 'dsh-dw-stage-title' }, phase.name),
+                  h('span', { className: 'dsh-dw-stage-tail' },
+                    h('span', { className: 'dsh-dw-stage-count', title: '已完成 ' + phase.doneAgents + ' / 共 ' + phase.totalAgents + ' 个责任人' }, phase.doneAgents + '/' + phase.totalAgents),
+                    chevronGlyph(12),
+                  ),
+                ),
+                phase.agents.length > 0
+                  ? h('span', { className: 'dsh-dw-chips' }, phase.agents.map((agent) => h(AgentChip, { key: agent.name, agent })))
+                  : null,
+                note !== '' ? h('span', { className: 'dsh-dw-stage-note', title: note }, note) : null,
+              ),
+            ),
+          )
+        }),
+      )
+    }
+
+    function findJobRow(snapshot, sessionId, jobId) {
+      const rowsBySession = (snapshot && snapshot.rows) || {}
+      if (jobId !== '') {
+        for (const key of Object.keys(rowsBySession)) {
+          for (const row of rowsBySession[key] || []) if (String(row.id) === String(jobId)) return row
+        }
+      }
+      if (sessionId !== '') {
+        for (const row of rowsBySession[sessionId] || []) if (row.kind === 'workflow') return row
+      }
+      return undefined
+    }
+
+    function prettyJson(value) {
+      try {
+        const text = JSON.stringify(value, null, 2)
+        if (text === undefined) return String(value)
+        return text.length > 8000 ? text.slice(0, 8000) + '\n…（已截断）' : text
+      } catch {
+        return String(value)
+      }
+    }
+
+    function isPrimitive(value) {
+      return value === null || value === undefined || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
+    }
+
+    /**
+     * Readable projection of one reported item: objects become field grids,
+     * arrays become lists, and only values nested past a readable depth fall
+     * back to formatted JSON. This is the human answer to the raw `{…}` line.
+     */
+    function reportText(value) {
+      const text = value === null ? 'null' : value === undefined ? '—' : String(value)
+      return text.length > 4000 ? text.slice(0, 4000) + '\n…（已截断）' : text
+    }
+
+    function renderReportValue(value, depth) {
+      if (isPrimitive(value)) {
+        return h('span', { className: 'dsh-dw-detail-value' }, reportText(value))
+      }
+      if (depth >= 3) return h('pre', { className: 'dsh-dw-detail-code' }, prettyJson(value))
+      if (Array.isArray(value)) {
+        if (value.length === 0) return h('span', { className: 'dsh-dw-detail-empty' }, '（空数组）')
+        return h('ul', { className: 'dsh-dw-detail-list' },
+          value.slice(0, 100).map((item, index) => h('li', { key: 'item-' + index }, renderReportValue(item, depth + 1))),
+        )
+      }
+      const entries = Object.keys(value)
+      if (entries.length === 0) return h('span', { className: 'dsh-dw-detail-empty' }, '（空对象）')
+      return h('div', { className: 'dsh-dw-detail-fields' },
+        entries.map((key) => h('div', { key: 'field-' + key, style: { display: 'contents' } },
+          h('span', { className: 'dsh-dw-detail-key', title: key }, key),
+          renderReportValue(value[key], depth + 1),
+        )),
+      )
+    }
+
+    function ReportValue({ value }) {
+      return renderReportValue(value, 0)
+    }
+
+    function ReportItem({ report, index }) {
+      return h('div', { className: 'dsh-dw-detail-item' },
+        h('div', { className: 'dsh-dw-detail-item-head' },
+          h('span', { className: 'dsh-dw-detail-item-index' }, '#' + (index + 1)),
+          report.tag && report.tag !== '-' ? h('span', { className: 'dsh-dw-kind' }, report.tag) : null,
+        ),
+        h(ReportValue, { value: report.item }),
+      )
     }
 
     /** Draw one declared preset from its tagged report items. */
@@ -703,7 +1179,160 @@ window.__ModuleLoader__.load({
       }, pending ? '停止中…' : '停止')
     }
 
+    /** Chip title of one phase page; navigation params carry the phase name. */
+    function PhaseDetailTitle(props) {
+      let phase = ''
+      try {
+        const info = props && typeof props.useTabInfo === 'function' ? props.useTabInfo() : undefined
+        const params = info && info.tab && info.tab.navigation ? info.tab.navigation.params : undefined
+        if (params !== null && typeof params === 'object' && typeof params.phase === 'string') phase = params.phase
+      } catch {
+        phase = ''
+      }
+      return phase !== '' ? '阶段 · ' + clipText(phase, 16) : '任务阶段'
+    }
+
+    function observedTextOf(snapshot, jobId) {
+      const observed = (snapshot && snapshot.observed) || {}
+      return (observed[jobId] && observed[jobId].text) || ''
+    }
+
+    /**
+     * One phase's independent right-sidebar page.
+     *
+     * Params are navigation, not layout state: after a page reload the tab
+     * record survives but its params do not. The body then says so instead of
+     * guessing a phase, because the run it came from may have been amended.
+     */
+    function PhaseDetailBody(props) {
+      useJobsAttach()
+      let info
+      try {
+        info = props && typeof props.useTabInfo === 'function' ? props.useTabInfo() : undefined
+      } catch {
+        info = undefined
+      }
+      const params = info && info.tab && info.tab.navigation ? info.tab.navigation.params : undefined
+      const jobId = params !== null && typeof params === 'object' && typeof params.jobId === 'string' ? params.jobId : ''
+      const phaseName = params !== null && typeof params === 'object' && typeof params.phase === 'string' ? params.phase : ''
+      const sessionId = props.sessionId !== undefined && props.sessionId !== null
+        ? String(props.sessionId)
+        : params !== null && typeof params === 'object' && typeof params.sessionId === 'string' ? params.sessionId : ''
+      const source = typeof props.jobsSource === 'function' ? props.jobsSource() : undefined
+      const snapshot = useJobsSnapshot(source)
+      React.useEffect(() => {
+        if (jobId === '' || typeof props.observe !== 'function') return undefined
+        try {
+          return props.observe(sessionId, jobId)
+        } catch (error) {
+          console.error('[dynamic-workflow] observe phase job failed', error)
+          return undefined
+        }
+      }, [jobId, sessionId, source])
+      const row = findJobRow(snapshot, sessionId, jobId)
+      const parsed = parseJobText(row ? observedTextOf(snapshot, row.id) : '')
+      const plan = derivePlan(parsed, row)
+      const phase = plan.phases.find((entry) => entry.name === phaseName)
+
+      let content
+      if (row === undefined) {
+        content = h('div', { className: 'dsh-dw-detail-empty' },
+          '无法读取这个阶段：对应的运行可能已经结束、被修订或不在当前会话。请回到输入框下方的「工作流」面板重新打开。',
+        )
+      } else if (phase === undefined) {
+        content = h('div', { className: 'dsh-dw-detail-empty' },
+          phaseName === ''
+            ? '这个标签页没有保留阶段导航参数（刷新页面会丢失）。请回到「工作流」面板重新点击阶段。'
+            : '阶段「' + phaseName + '」不在当前运行中；运行可能已被修订，或阶段名已经变化。',
+        )
+      } else {
+        const sections = []
+        sections.push(h('section', { key: 'agents', className: 'dsh-dw-detail-section' },
+          h('div', { className: 'dsh-dw-detail-section-head' },
+            h('span', null, '责任人'),
+            h('span', { className: 'dsh-dw-count' }, String(phase.totalAgents)),
+          ),
+          phase.agents.length > 0
+            ? phase.agents.map((agent) => h('div', { key: agent.name, className: 'dsh-dw-agent-row' },
+                h(AgentAvatar, { name: agent.name, size: 18 }),
+                h('span', { className: 'dsh-dw-agent-name', title: agent.name }, agent.name),
+                h('span', { className: 'dsh-dw-agent-state', 'data-state': agent.state }, AGENT_STATE_LABEL[agent.state] || agent.state),
+              ))
+            : h('div', { className: 'dsh-dw-detail-empty' }, '这个阶段还没有记录到责任人。'),
+        ))
+        sections.push(h('section', { key: 'reports', className: 'dsh-dw-detail-section' },
+          h('div', { className: 'dsh-dw-detail-section-head' },
+            h('span', null, '任务条目'),
+            h('span', { className: 'dsh-dw-count' }, String(phase.reports.length)),
+          ),
+          phase.reports.length > 0
+            ? phase.reports.map((report, index) => h(ReportItem, { key: 'report-' + index, report, index }))
+            : h('div', { className: 'dsh-dw-detail-empty' }, '这个阶段还没有向面板报告条目。'),
+        ))
+        if (phase.artifacts.length > 0) {
+          sections.push(h('section', { key: 'artifacts', className: 'dsh-dw-detail-section' },
+            h('div', { className: 'dsh-dw-detail-section-head' },
+              h('span', null, '产物'),
+              h('span', { className: 'dsh-dw-count' }, String(phase.artifacts.length)),
+            ),
+            phase.artifacts.map((artifact, index) => {
+              const path = artifact.artifactPath
+              return h('div', { key: 'artifact-' + index, className: 'dsh-dw-detail-artifact' },
+                h('span', { className: 'dsh-dw-kind' }, artifact.kind || 'artifact'),
+                h('span', { className: 'dsh-dw-detail-artifact-main', title: artifact.id + (artifact.title ? ' · ' + artifact.title : '') },
+                  artifact.id + ' · v' + artifact.version + (artifact.title ? ' · ' + artifact.title : ''),
+                ),
+                path !== '' && typeof props.openArtifact === 'function'
+                  ? h('button', { type: 'button', className: 'dsh-dw-action', onClick: () => props.openArtifact(path) }, '打开')
+                  : null,
+              )
+            }),
+          ))
+        }
+        if (phase.logs.length > 0) {
+          sections.push(h('section', { key: 'logs', className: 'dsh-dw-detail-section' },
+            h('div', { className: 'dsh-dw-detail-section-head' },
+              h('span', null, '本阶段日志'),
+              h('span', { className: 'dsh-dw-count' }, String(phase.logs.length)),
+            ),
+            h('pre', { className: 'dsh-dw-mono dsh-dw-log' }, phase.logs.slice(-30).join('\n')),
+          ))
+        }
+        content = sections
+      }
+
+      return h('div', { className: 'dsh-dw-detail' },
+        h(PanelStyle),
+        h('div', { className: 'dsh-dw-detail-head' },
+          h('div', { className: 'dsh-dw-detail-eyebrow' },
+            phase === undefined
+              ? '任务阶段'
+              : '任务阶段 · 第 ' + String(phase.index + 1) + ' / ' + String(plan.total) + ' 阶段',
+          ),
+          h('div', { className: 'dsh-dw-detail-title-row' },
+            h('h2', { className: 'dsh-dw-detail-title' }, phase === undefined ? (phaseName || '阶段详情') : phase.name),
+            phase === undefined ? null : h('span', { className: 'dsh-dw-state-badge', 'data-state': phase.state }, PHASE_STATE_LABEL[phase.state] || phase.state),
+          ),
+          row === undefined ? null : h('div', { className: 'dsh-dw-detail-run', title: String(row.label || '') }, runName(row.label) + ' · ' + (STATUS_LABEL[runStatusOf(row)] || runStatusOf(row))),
+        ),
+        content,
+      )
+    }
+
+    function PhaseDetail(props) {
+      try {
+        return h(PhaseDetailBody, props)
+      } catch (error) {
+        console.error('[dynamic-workflow] phase detail crashed', error)
+        return h('div', { className: 'dsh-dw-detail' },
+          h(PanelStyle),
+          h('div', { className: 'dsh-dw-detail-empty' }, '阶段详情渲染失败。运行本身不受影响，请刷新页面后重试。'),
+        )
+      }
+    }
+
     function PanelBody(props) {
+      const jobsVersion = useJobsAttach()
       const source = props.jobsSource || (jobsService && jobsService.state)
       const snapshot = useJobsSnapshot(source)
       const rowsBySession = (snapshot && snapshot.rows) || {}
@@ -735,22 +1364,25 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         if (!sessionId || typeof props.watchRows !== 'function') return undefined
         return (props.watchRows || watchRowsVia)(sessionId)
-      }, [sessionId])
+      }, [sessionId, jobsVersion])
       React.useEffect(() => {
         if (!sessionId || !active || typeof props.observe !== 'function') return undefined
         return (props.observe || observeVia)(sessionId, active.id)
-      }, [sessionId, active && active.id])
+      }, [sessionId, active && active.id, jobsVersion])
 
       const observed = active ? ((observedById[active.id] && observedById[active.id].text) || '') : ''
-      const parsed = active ? parseJobText(observed) : { phases: [], agents: [], artifacts: [], presets: [], reports: [], provider: '', logs: [] }
+      const parsed = active
+        ? parseJobText(observed)
+        : { phases: [], agents: [], artifacts: [], presets: [], reports: [], provider: '', logs: [], phaseAgents: {}, timeline: [], unassignedReports: [], lastPhase: '' }
+      const plan = derivePlan(parsed, active)
       const current = active ? (active.progress || '') : ''
-      const index = phaseIndex(parsed.phases, current)
+      const runStatus = active ? runStatusOf(active) : ''
       const statusText = !active
         ? '待运行'
-        : active.status === 'running'
+        : runStatus === 'running'
           ? (parsed.provider.indexOf('waiting') === 0 ? '等待 provider' : current || '运行中')
-          : (STATUS_LABEL[active.status] || active.status)
-      const state = active ? dotState(active.status) : 'idle'
+          : (STATUS_LABEL[runStatus] || runStatus)
+      const state = active ? dotState(runStatus) : 'idle'
       const accessibilityLabel = '工作流 · ' + statusText
 
       const triggerButton = h('button', {
@@ -781,35 +1413,19 @@ window.__ModuleLoader__.load({
             waiting ? '等待 provider（无需行动，恢复后自动继续）' : 'provider 已恢复',
           ))
         }
-        if (parsed.phases.length > 0) {
-          sections.push(h('section', { key: 'phases', className: 'dsh-dw-section' },
-            h('div', { className: 'dsh-dw-section-title' },
-              h('span', null, 'phase 进度'),
-              h('span', { className: 'dsh-dw-count' }, String(parsed.phases.length)),
-            ),
-            parsed.phases.map((name, position) => {
-              const done = index >= 0 ? position < index : active.status === 'completed'
-              const here = index === position
-              return h('div', { key: 'phase-' + position, className: 'dsh-dw-row' },
-                stateDot(here ? 'ongoing' : done ? 'done' : 'idle', 10),
-                h('span', { className: 'dsh-dw-row-main' }, name),
-                h('span', { className: 'dsh-dw-row-tail' }, here ? '进行中' : done ? '已完成' : '待执行'),
-              )
-            }),
-          ))
-        }
-        if (parsed.agents.length > 0) {
-          sections.push(h('section', { key: 'agents', className: 'dsh-dw-section' },
-            h('div', { className: 'dsh-dw-section-title' },
-              h('span', null, '子代理'),
-              h('span', { className: 'dsh-dw-count' }, String(parsed.agents.length)),
-            ),
-            parsed.agents.map((agent) => h('div', { key: agent.name, className: 'dsh-dw-row' },
-              stateDot(agent.state === 'busy' ? 'ongoing' : 'done', 10),
-              h('span', { className: 'dsh-dw-row-main' }, agent.name),
-              h('span', { className: 'dsh-dw-row-tail' }, agent.state === 'busy' ? '运行中' : '空闲'),
-            )),
-          ))
+        if (plan.total > 0) {
+          sections.push(h('section', {
+            key: 'plan',
+            'aria-label': '阶段时间轴',
+          }, h(PhaseTimeline, {
+            plan,
+            onOpen: (phase) => {
+              const opened = openPhaseTab(sessionId, active.id, phase.name)
+              if (opened) dialog.setOpen(false)
+            },
+          })))
+        } else {
+          sections.push(h('div', { key: 'no-plan', className: 'dsh-dw-empty' }, '本次运行没有 phase 标记，无法生成阶段时间轴。运行日志与产物仍可在下方查看。'))
         }
         if (parsed.artifacts.length > 0) {
           sections.push(h('section', { key: 'artifacts', className: 'dsh-dw-section' },
@@ -857,19 +1473,19 @@ window.__ModuleLoader__.load({
             parsed.presets.map((preset) => renderPreset(preset, parsed.reports)),
           ))
         }
-        if (parsed.reports.length > 0) {
-          sections.push(h('section', { key: 'reports', className: 'dsh-dw-section' },
+        if (parsed.unassignedReports.length > 0) {
+          sections.push(h('section', { key: 'unassigned', className: 'dsh-dw-section' },
             h('div', { className: 'dsh-dw-section-title' },
-              h('span', null, '条目'),
-              h('span', { className: 'dsh-dw-count' }, String(parsed.reports.length)),
+              h('span', null, '未归入阶段的条目'),
+              h('span', { className: 'dsh-dw-count' }, String(parsed.unassignedReports.length)),
             ),
-            parsed.reports.slice(-5).map((line, position) => h('div', { key: 'report-' + position, className: 'dsh-dw-mono' }, line.raw || JSON.stringify(line.item))),
+            parsed.unassignedReports.slice(-10).map((report, position) => h(ReportItem, { key: 'unassigned-' + position, report, index: position })),
           ))
         }
         if (parsed.logs.length > 0) {
-          sections.push(h('section', { key: 'logs', className: 'dsh-dw-section' },
-            h('div', { className: 'dsh-dw-section-title' }, h('span', null, 'log')),
-            h('pre', { className: 'dsh-dw-mono dsh-dw-log' }, parsed.logs.slice(-12).join('\n')),
+          sections.push(h('details', { key: 'logs', className: 'dsh-dw-more' },
+            h('summary', null, '运行日志 · ' + parsed.logs.length + ' 行'),
+            h('pre', { className: 'dsh-dw-mono dsh-dw-log' }, parsed.logs.slice(-40).join('\n')),
           ))
         }
       }
@@ -880,13 +1496,13 @@ window.__ModuleLoader__.load({
         'data-fallback': NativeMenuSurface ? undefined : 'true',
         'data-status': active ? active.status : 'idle',
         role: 'dialog',
-        'aria-label': '工作流运行面板',
+        'aria-label': '任务执行计划',
         style: { positionAnchor: dialog.anchorName },
       },
         h('div', { className: 'dsh-dw-head' },
           h('span', { className: 'dsh-dw-title' },
             NativeIconLayers ? h(NativeIconLayers, { size: 14 }) : null,
-            '工作流',
+            '任务执行计划',
           ),
           h('span', { className: 'dsh-dw-head-tail' },
             active && active.status === 'running'
@@ -900,11 +1516,16 @@ window.__ModuleLoader__.load({
             ),
           ),
         ),
-        active ? h('div', { className: 'dsh-dw-run', title: String(active.label || '') }, runName(active.label)) : null,
-        h('div', { className: 'dsh-dw-rule', 'aria-hidden': true }),
+        active
+          ? h('div', { className: 'dsh-dw-plan-meta' },
+              h('span', { className: 'dsh-dw-run', title: String(active.label || '') }, runName(active.label)),
+              plan.total > 0 ? h('span', { className: 'dsh-dw-plan-count' }, plan.completed + ' / ' + plan.total + ' 阶段完成') : null,
+            )
+          : null,
+        active && plan.total > 0 ? h(PlanProgress, { completed: plan.completed, total: plan.total }) : null,
         active
           ? sections
-          : h('div', { className: 'dsh-dw-empty' }, '本会话暂无工作流运行。用 /workflow 发起一次，运行中的 phase、子代理、条目与产物会显示在这里。'),
+          : h('div', { className: 'dsh-dw-empty' }, '本会话暂无工作流运行。用 /workflow 发起一次，运行中的阶段、责任子代理、条目与产物会显示在这里。'),
       )
 
       if (open) {
@@ -944,6 +1565,13 @@ window.__ModuleLoader__.load({
           if (attached) return
           attached = true
           jobsService = service
+          for (const listener of [...jobsAttachListeners]) {
+            try {
+              listener()
+            } catch (error) {
+              console.error('[dynamic-workflow] jobs attach listener failed', error)
+            }
+          }
           console.info(
             '[dynamic-workflow] jobs service attached hasJobs=' + String(Boolean(service)) +
             ' canWatch=' + String(Boolean(service && typeof service.watchRows === 'function')) +
@@ -968,13 +1596,66 @@ window.__ModuleLoader__.load({
         if (typeof ctx.inject === 'function') {
           try {
             ctx.inject(['sidebarRight'], (inner) => {
-              sidebarService = inner.sidebarRight
+              sidebarService = inner.sidebarRight || (typeof inner.get === 'function' ? inner.get('sidebarRight') : undefined)
               console.info('[dynamic-workflow] sidebar service attached=' + String(Boolean(sidebarService)))
             })
           } catch (error) {
             console.error('[dynamic-workflow] sidebar injection failed', error)
           }
         }
+
+        // One independent page per phase. The type is a page (no globs): the
+        // panel opens it by kind with the run + phase in navigation params, and
+        // `multiple` gives every open its own content identity.
+        if (typeof ctx.inject === 'function') {
+          try {
+            ctx.inject(['sidebarRightTabs'], (inner) => {
+              const tabs = inner.sidebarRightTabs || (typeof inner.get === 'function' ? inner.get('sidebarRightTabs') : undefined)
+              if (tabs === undefined || tabs === null || typeof tabs.register !== 'function') {
+                console.warn('[dynamic-workflow] sidebarRightTabs unavailable; phase details stay closed')
+                return
+              }
+              const register = () => {
+                try {
+                  return tabs.register({
+                    id: DETAIL_TAB_ID,
+                    kind: DETAIL_TAB_KIND,
+                    multiple: true,
+                    priority: 'extension',
+                    title: () => '任务阶段',
+                  })
+                } catch (error) {
+                  console.error('[dynamic-workflow] phase detail type registration failed', error)
+                  return () => undefined
+                }
+              }
+              if (typeof ctx.effect === 'function') ctx.effect(register, 'dynamic-workflow: phase detail type')
+              else register()
+              console.info('[dynamic-workflow] phase detail tab type registered')
+            })
+          } catch (error) {
+            console.error('[dynamic-workflow] phase detail tab registration failed', error)
+          }
+        }
+        try {
+          ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
+            name: 'sidebar.right.pane.tab',
+            key: DETAIL_TAB_ID,
+            inject: (sessionId) => ({
+              sessionId,
+              jobsSource: () => (jobsService && jobsService.state),
+              observe: (sid, id) => observeVia(sid, id),
+              openArtifact: (path) => openArtifact(sessionId, path),
+            }),
+          }, PhaseDetail))
+          ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({
+            name: 'sidebar.right.pane.tab.title',
+            key: DETAIL_TAB_ID,
+          }, PhaseDetailTitle))
+        } catch (error) {
+          console.error('[dynamic-workflow] phase detail body registration failed', error)
+        }
+
         console.info('[dynamic-workflow] client loaded')
 
         // The dock entry registers even when the jobs service is absent, so the
@@ -1002,6 +1683,7 @@ window.__ModuleLoader__.load({
       inject: ['slots'],
       // Test seam: the parsing/projection contracts are unit-tested without a browser.
       __parseJobText: parseJobText,
+      __derivePlan: derivePlan,
       __presetData: presetData,
       __parseArtifactLine: parseArtifactLine,
       apply(ctx) {
