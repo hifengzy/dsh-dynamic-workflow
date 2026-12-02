@@ -500,9 +500,10 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Native dialog seat: measured placement above the pill (the CSS anchor is
-     * only the pre-measure fallback), outside-pointer/click and Escape
-     * dismissal, mirroring the Web UI's stat dialog and job menu.
+     * Native dialog seat: measured placement above the pill and left-aligned
+     * with it (the CSS anchor is only the pre-measure fallback), outside-pointer
+     * /click and Escape dismissal, mirroring the Web UI's stat dialog and job
+     * menu.
      */
     function useDockDialog(sessionKey) {
       const [open, setOpen] = React.useState(false)
@@ -534,9 +535,11 @@ window.__ModuleLoader__.load({
           const below = height - rect.bottom - margin - gap
           panel.style.maxWidth = Math.min(400, width - margin * 2) + 'px'
           const panelWidth = panel.getBoundingClientRect ? panel.getBoundingClientRect().width : 0
-          const rightEdge = Math.max(margin, Math.min(rect.right, width - margin))
+          // Native composer popovers align their left edge with the trigger's
+          // left edge. Clamp only when the measured width would leave the
+          // viewport (the same job as native position-try fallbacks).
           const left = panelWidth > 0
-            ? Math.max(margin, Math.min(rightEdge - panelWidth, width - panelWidth - margin))
+            ? Math.max(margin, Math.min(rect.left, width - panelWidth - margin))
             : Math.max(margin, Math.min(rect.left, width - margin))
           panel.style.right = 'auto'
           panel.style.left = left + 'px'

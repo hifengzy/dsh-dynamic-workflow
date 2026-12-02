@@ -52,7 +52,7 @@
 ## D-006 · 2026-12-02 · 运行面板浮层改为量测定位，宽度收回原生区间
 
 - **原规则**：D-005 把浮层宽度固定为 `min(480px, 100vw-24px)`，位置继续依赖 CSS anchor / `position-try` 回退；实际窄窗口与长内容下回退到窗口右下角，浮层盖住输入框底部的工作流药丸，观感也不再像原生 stat dialog。
-- **新决定**：浮层宽度回到原生 stat dialog 的形态：`width: max-content`、最小 300px、最大 400px；打开时用触发药丸的 `getBoundingClientRect()` 量测定位，右对齐药丸、底部留 8px 间距向上展开，空间不足时才向下；同时限制 `max-height` 并监听 resize / scroll / 药丸与面板尺寸变化重算。CSS anchor 仅保留为量测失败时的兜底。
+- **新决定**：浮层宽度回到原生 stat dialog 的形态：`width: max-content`、最小 300px、最大 400px；打开时用触发药丸的 `getBoundingClientRect()` 量测定位，浮层左边缘对齐药丸左边缘、底部留 8px 间距向上展开，空间不足时才向下；同时限制 `max-height` 并监听 resize / scroll / 药丸与面板尺寸变化重算。CSS anchor 仅保留为量测失败时的兜底。
 - **原因**：原生 stat dialog 的 `width:max-content` 让空状态保持约 300px 的紧凑宽度，长内容最多 400px；CSS anchor 回退在部分布局会把“在药丸上方”算成右下角，量测定位能稳定避免遮挡按钮。
 - **影响**：仅 `client.js` 的浮层尺寸与定位逻辑；时间轴/详情页内容不变。单测 68 项仍通过；假宿主浏览器截图核对空状态约 302px、有内容约 400px，浮层底边与药丸顶边保持 8px。
 - **相关**：D-005、UI-413–419；验证见 [handoff.md](handoff.md) 的「阶段时间轴（2026-12-02）」。
