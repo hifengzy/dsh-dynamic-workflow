@@ -174,11 +174,13 @@ declare const artifact: {
  * Mark the start of a phase: a named group of the steps that follow, drawn as one node on
  * the graph the user approves. Presentation only: it starts, waits for and returns nothing.
  * Required. The name is a non-empty compile-time literal and the call a standalone
- * statement. A marker covers every step from it to the end of the block it stands in
- * (nested blocks and inlined helpers included); two markers with the same name are one
- * phase. Every phase contains at least one ask or world.run.
+ * statement. The optional description is a one-line purpose shown under the phase name in
+ * the confirmation plan; it is also a compile-time literal. A marker covers every step from
+ * it to the end of the block it stands in (nested blocks and inlined helpers included); two
+ * markers with the same name are one phase. Every phase contains at least one ask or
+ * world.run.
  */
-declare function phase(name: string): void;
+declare function phase(name: string, description?: string): void;
 
 /**
  * A typed gap: code you write later, once an earlier step's findings are in. When the run

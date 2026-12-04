@@ -17,7 +17,7 @@
  */
 
 import ts from 'typescript'
-import type { ArtifactDecl, Diagnostic, HoleDecl, PhaseEdge, PhaseNode, ScriptManifest } from './types.js'
+import type { ArtifactDecl, CommandSite, Diagnostic, HoleDecl, PhaseEdge, PhaseNode, ScriptManifest } from './types.js'
 import { emptyManifest } from './types.js'
 
 export interface AnalyzeResult {
@@ -73,7 +73,11 @@ export function analyze(source: string, file: string): AnalyzeResult {
   const declaredTypes = new Set<string>()
   const agentNames = new Map<string, ts.CallExpression>()
   const holeNames = new Set<string>()
-  const phaseOccurrences: Array<{ name: string; loop: boolean; line: number }> = []
+  const phaseOccurrences: Array<{ name: string; loop: boolean; line: number; description?: string }> = []
+  // Parallel is a static hint for the confirmation plan: an ask inside a
+  // fan-out callback, a Promise.all, or a future() start. Runtime scheduling
+  // still decides what actually runs at the same time.
+  const phaseParallel = new Set<string>()
   // Phase → responsible agents. Runtime events are the source of truth once a
   // phase runs; this static map exists so the panel can already show the agents
   // of a phase that has not started (the confirmation graph has no runtime yet).
@@ -123,6 +127,22 @@ export function analyze(source: string, file: string): AnalyzeResult {
     const agents = phaseAgents.get(phase) ?? []
     if (!agents.includes(agent)) agents.push(agent)
     phaseAgents.set(phase, agents)
+  }
+  const markPhaseParallel = (phase: string | undefined): void => {
+    if (phase !== undefined) phaseParallel.add(phase)
+  }
+  /** Literal args of `world.run`; runtime expressions are recorded as dynamic. */
+  const literalArgs = (node: ts.Node | undefined): { args: string[]; dynamic: boolean } => {
+    if (node === undefined) return { args: [], dynamic: false }
+    if (!ts.isArrayLiteralExpression(node)) return { args: [], dynamic: true }
+    const args: string[] = []
+    let dynamic = false
+    for (const element of node.elements) {
+      const value = literalText(element)
+      if (value !== undefined) args.push(value)
+      else dynamic = true
+    }
+    return { args, dynamic }
   }
   /** The literal agent name behind a receiver, for `a.ask(…)` and `agent("a").ask(…)`. */
   const agentNameOf = (node: ts.Node | undefined): string | undefined => {
@@ -248,9 +268,15 @@ export function analyze(source: string, file: string): AnalyzeResult {
       const calleeName = ts.isIdentifier(callee) ? callee.text : undefined
       const property = ts.isPropertyAccessExpression(callee) ? { receiver: callee.expression, name: callee.name.text } : undefined
 
-      // phase("…")
+      // phase("…", "…")
       if (calleeName === 'phase') {
         const name = literalText(node.arguments[0])
+        const description = literalText(node.arguments[1])
+        if (node.arguments[1] !== undefined && description === undefined) {
+          report(node, '9004', 'phase 说明必须是编译期字符串字面量（可省略）')
+        } else if (description !== undefined && description.trim() === '') {
+          report(node, '9004', 'phase 说明不得为空；不需要说明时省略第二个参数')
+        }
         if (name === undefined || name.trim() === '') {
           report(node, '9004', 'phase 名必须是非空编译期字符串字面量')
         } else if (!ts.isExpressionStatement(node.parent)) {
@@ -258,9 +284,17 @@ export function analyze(source: string, file: string): AnalyzeResult {
         } else if (!state.inFanout) {
           if (holeNames.has(name)) report(node, '9004', `phase 名「${name}」与洞名重复；两者共享唯一命名空间`)
           const { line } = lineCol(node)
-          phaseOccurrences.push({ name, loop: state.loopDepth > 0, line })
+          phaseOccurrences.push({ name, loop: state.loopDepth > 0, line, ...(description !== undefined ? { description } : {}) })
         }
         if (state.inFanout) report(node, '9004', 'phase 标记不得放进并发扇出回调；每个并发阶段体头部各自标注')
+      }
+
+      // Promise.all / future(...) start work concurrently inside the phase.
+      if (property !== undefined && ts.isIdentifier(property.receiver) && property.receiver.text === 'Promise' && property.name === 'all') {
+        markPhaseParallel(phaseAtLine(lineCol(node).line))
+      }
+      if (calleeName === 'future') {
+        markPhaseParallel(phaseAtLine(lineCol(node).line))
       }
 
       // hole("…")
@@ -269,12 +303,14 @@ export function analyze(source: string, file: string): AnalyzeResult {
         const name = literalText(node.arguments[0])
         if (name !== undefined && !manifest.holes.some((h) => h.name === name)) {
           const { line, column } = lineCol(node)
+          const phase = phaseAtLine(line)
           manifest.holes.push({
             name,
             type: node.typeArguments?.[0] !== undefined ? node.typeArguments[0].getText(sf) : 'unknown',
             line,
             column,
             filled: typeof node.arguments[2] === 'function' || typeof node.arguments[1] === 'function',
+            ...(phase !== undefined ? { phase } : {}),
           })
         }
       }
@@ -287,6 +323,17 @@ export function analyze(source: string, file: string): AnalyzeResult {
         } else {
           if (cmd.trim() === '') report(node, '9005', 'world.run 的命令名不得为空')
           if (!manifest.commands.includes(cmd)) manifest.commands.push(cmd)
+          const line = lineCol(node).line
+          const phase = phaseAtLine(line)
+          const args = literalArgs(node.arguments[1])
+          const site: CommandSite = {
+            cmd,
+            args: args.args,
+            dynamicArgs: args.dynamic,
+            line,
+            ...(phase !== undefined ? { phase } : {}),
+          }
+          manifest.commandSites.push(site)
         }
       }
 
@@ -312,6 +359,15 @@ export function analyze(source: string, file: string): AnalyzeResult {
               }
               manifest.artifacts.push({ id, kind: kind as ArtifactDecl['kind'], primary })
             }
+            const line = lineCol(node).line
+            const phase = phaseAtLine(line)
+            manifest.artifactSites.push({
+              id,
+              kind: kind as ArtifactDecl['kind'],
+              primary: existing?.primary ?? hasPrimaryOption(CONTENT_KINDS.has(kind) ? node.arguments[2] : node.arguments[1]),
+              line,
+              ...(phase !== undefined ? { phase } : {}),
+            })
             if (PRESET_KINDS.has(kind) && state.fnDepth > 0) {
               report(node, '9014', 'preset（chart/table/metrics/board）只能在顶层声明一次，不得放进循环、回调或分支')
             }
@@ -365,7 +421,10 @@ export function analyze(source: string, file: string): AnalyzeResult {
         // An ask is the runtime unit of responsibility: attribute its receiver
         // agent to the phase the call sits in, which also covers handles
         // created before the first phase marker.
-        addPhaseAgent(phaseAtLine(lineCol(node).line), agentNameOf(property.receiver))
+        const line = lineCol(node).line
+        const phase = phaseAtLine(line)
+        addPhaseAgent(phase, agentNameOf(property.receiver))
+        if (state.inFanout) markPhaseParallel(phase)
         if (node.typeArguments !== undefined && node.typeArguments.length > 0) {
           const typeArg = node.typeArguments[0]
           if (!ts.isTypeReferenceNode(typeArg) || !ts.isIdentifier(typeArg.typeName)) {
@@ -425,6 +484,7 @@ export function analyze(source: string, file: string): AnalyzeResult {
   for (const phase of manifest.phases) {
     const agents = phaseAgents.get(phase.name)
     if (agents !== undefined && agents.length > 0) phase.agents = agents
+    if (phaseParallel.has(phase.name)) phase.parallel = true
   }
   manifest.edges = flowEdges.length > 0
     ? flowEdges.map((edge) => ({ from: edge.from, to: edge.to }))
@@ -470,12 +530,21 @@ function hasPrimaryOption(node: ts.Node | undefined): boolean {
   })
 }
 
-function mergePhases(occurrences: Array<{ name: string; loop: boolean; line: number }>): PhaseNode[] {
+function mergePhases(occurrences: Array<{ name: string; loop: boolean; line: number; description?: string }>): PhaseNode[] {
   const out: PhaseNode[] = []
   for (const occurrence of occurrences) {
     const found = out.find((p) => p.name === occurrence.name)
-    if (found === undefined) out.push({ name: occurrence.name, loop: occurrence.loop, line: occurrence.line })
-    else if (occurrence.loop) found.loop = true
+    if (found === undefined) {
+      out.push({
+        name: occurrence.name,
+        loop: occurrence.loop,
+        line: occurrence.line,
+        ...(occurrence.description !== undefined ? { description: occurrence.description } : {}),
+      })
+    } else {
+      if (occurrence.loop) found.loop = true
+      if (found.description === undefined && occurrence.description !== undefined) found.description = occurrence.description
+    }
   }
   return out
 }

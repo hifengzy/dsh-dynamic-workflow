@@ -56,3 +56,16 @@
 - **原因**：原生 stat dialog 的 `width:max-content` 让空状态保持约 300px 的紧凑宽度，长内容最多 400px；CSS anchor 回退在部分布局会把“在药丸上方”算成右下角，量测定位能稳定避免遮挡按钮。
 - **影响**：仅 `client.js` 的浮层尺寸与定位逻辑；时间轴/详情页内容不变。单测 68 项仍通过；假宿主浏览器截图核对空状态约 302px、有内容约 400px，浮层底边与药丸顶边保持 8px。
 - **相关**：D-005、UI-413–419；验证见 [handoff.md](handoff.md) 的「阶段时间轴（2026-12-02）」。
+
+## D-007 · 2026-12-05 · 动态工作流确认窗改为五层结构化弹窗
+
+- **原规则**：确认窗是一张宿主问题卡片，`detail` 里堆着 phase 图、命令集、配置、artifact、洞与脚本全文；D4 认为「插件工具没有公开的宿主原生确认窗扩展点」。用户看到的是长文本，无法快速判断「要执行什么、要确认什么」，也没有「请求修改」的返回通道。
+- **新决定**：
+  - Host 侧新增 `src/engine/confirmation.ts`，把编译清单整理为五层结构：任务概览（名称/目的/来源/草稿/规模/有效期）、执行影响与权限（等级/摘要/变更/风险/权限，按命令与脚本保守推导）、执行计划（阶段说明、并行/循环、叶子子代理、命令、产物、前置阶段）、执行详情（运行配置、命令白名单、产物、洞、脚本全文）与操作（取消/请求修改/批准运行）。
+  - `create_workflow` 新增可选 `purpose`（saved 缺省用其 `description`）；`phase(name, description?)` 新增可选说明；analyzer 增记 `commandSites`/`artifactSites`、phase 并行提示、洞所属阶段。清单仍由同一编译器产出（NFR-201 单一来源）。
+  - Web 端在 `conversation.composer` chain 以 `priority: -100` 注册自己的 composer，只接管 `detail` 中带 `<!-- dwf-confirmation:v1:<base64> -->` 标记的单问题；其余问题交还原生 composer。弹窗复用 DSH 的 layer-2/mask/elevation/radius token，信息不足时如实留空。
+  - 结构化卡片同时生成一份可读 Markdown；无富客户端的宿主仍显示 Markdown 与原有问题卡片/对话确认，不跳过门控。
+  - 「请求修改」不启动、不创建 run：结构化 UI 把文字意见回传主 agent，`create_workflow` 以「尚未运行任何东西 + 修改意见 + 草稿路径」结束，脚本编辑后重新走确认。
+- **原因**：确认窗的核心不是展示全部原文，而是让用户按「理解任务 → 了解影响 → 检查计划 → 按需审查脚本 → 批准执行」的顺序完成决策；影响与权限必须从命令语义保守推导，不能把未知命令断言为会修改。用 chain composer + `detail` 标记避免新增私有 Host↔Client wire，也保留 CLI/headless 的降级路径。
+- **影响**：`src/engine/confirmation.ts`（新增）、`types.ts`、`analyzer.ts`、`service.ts`、`tools.ts`、`harness.ts`、`client.js`、`assets/facade.d.ts`、`assets/AUTHORING.md`；确认问题新增第三个选项「请求修改」，`askConfirmation` 返回结构化 decision；PRD 新增 UI-452–459 并更新 AC-502。测试从 68 项增至 73 项（新增结构化卡片、phase 说明/并行/站点、请求修改、composer 解析/渲染）。
+- **相关**：UI-409–412、UI-452–459、AC-502；任务 `confirmation-ui-redesign`；实机复验见 [handoff.md](handoff.md) 的「结构化确认窗（2026-12-05）」。

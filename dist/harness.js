@@ -234,7 +234,14 @@ function tryParseJson(text) {
 export async function askConfirmation(ctx, agent, signal, card) {
     const questions = service(ctx, 'userQuestions');
     if (questions === undefined)
-        return 'unavailable';
+        return { outcome: 'unavailable' };
+    const approveLabel = card.approveLabel ?? '批准运行';
+    const rejectLabel = card.rejectLabel ?? '取消';
+    const reviseLabel = card.reviseLabel;
+    const options = card.options ?? [
+        { label: approveLabel, description: '在后台运行，完成会自动通知。' },
+        { label: rejectLabel, description: '不创建任何运行；草稿保留。' },
+    ];
     try {
         const answer = await questions.ask({
             questions: [
@@ -243,25 +250,31 @@ export async function askConfirmation(ctx, agent, signal, card) {
                     header: '动态工作流确认',
                     question: card.question,
                     detail: card.detail,
-                    options: [
-                        { label: '批准运行', description: '按上面的 phase 图、命令集与脚本在后台运行。' },
-                        { label: '取消', description: '不创建任何运行；草稿保留。' },
-                    ],
+                    options,
                     multiSelect: false,
                 },
             ],
             agent,
             signal,
         });
-        const selected = answer.answers.find((item) => item.id === 'confirm-workflow')?.selected?.[0] ?? '';
-        if (selected.includes('批准'))
-            return 'approve';
-        if (selected.includes('取消'))
-            return 'reject';
-        return 'unavailable';
+        const item = answer.answers.find((entry) => entry.id === 'confirm-workflow');
+        const selected = item?.selected ?? [];
+        const custom = item?.custom?.trim() ?? '';
+        if (selected.includes(approveLabel))
+            return { outcome: 'approve' };
+        if (reviseLabel !== undefined && selected.includes(reviseLabel)) {
+            return { outcome: 'revise', ...(custom !== '' ? { feedback: custom } : {}) };
+        }
+        if (selected.includes(rejectLabel))
+            return { outcome: 'reject' };
+        // A free-text answer is a change request only when the card supports one.
+        // On a plain consent card it means the requested action was not approved.
+        if (custom !== '' && card.allowFeedback === true)
+            return { outcome: 'revise', feedback: custom };
+        return { outcome: 'unavailable' };
     }
     catch {
-        return 'unavailable';
+        return { outcome: 'unavailable' };
     }
 }
 /** Live progress sinks: a run's phase/log lines reach its background job ring. */

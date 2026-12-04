@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
+import { confirmationDetail } from '../dist/engine/confirmation.js'
 
 /**
  * Load the client half the way the Web module loader does, with a minimal React
@@ -106,15 +107,19 @@ test('client module registers the row settings panel', () => {
   contribution.module.apply(ctx)
   assert.deepEqual(injected, [
     'plugins.row.config',
+    'conversation.composer',
     'sidebar.right.pane.tab',
     'sidebar.right.pane.tab.title',
     'conversation.composer.dock',
   ])
-  assert.equal(registrations.length, 4)
+  assert.equal(registrations.length, 5)
   const { spec, component } = registrations[0]
   assert.equal(spec.name, 'plugins.row.config')
   assert.equal(spec.key, 'dsh-dynamic-workflow#dynamic-workflow')
   assert.equal(typeof component, 'function')
+  const composer = registrations.find((entry) => entry.spec.name === 'conversation.composer')
+  assert.equal(composer.spec.priority, -100)
+  assert.equal(typeof composer.spec.select, 'function')
   assert.equal(tabTypes.length, 1)
   assert.equal(tabTypes[0].kind, 'dynamic-workflow-phase')
   assert.equal(tabTypes[0].multiple, true)
@@ -150,6 +155,7 @@ test('the run panel registers on the composer dock when the jobs service exists'
   contribution.module.apply(ctx)
   assert.deepEqual(injected, [
     'plugins.row.config',
+    'conversation.composer',
     'sidebar.right.pane.tab',
     'sidebar.right.pane.tab.title',
     'conversation.composer.dock',
@@ -458,4 +464,149 @@ test('preset projections fold tagged report items', () => {
   assert.equal(chart.xMax, 2)
   assert.equal(chart.yMin, 10)
   assert.equal(chart.yMax, 30)
+})
+
+function findText(node, text) {
+  if (node === null || node === undefined) return false
+  if (Array.isArray(node)) return node.some((child) => findText(child, text))
+  if (typeof node === 'string') return node.includes(text)
+  if (typeof node !== 'object') return false
+  if (typeof node.type === 'function') return findText(node.type(node.props ?? {}), text)
+  if (typeof node.children === 'string' && node.children.includes(text)) return true
+  for (const child of node.children || []) if (findText(child, text)) return true
+  return false
+}
+
+function findButton(node, label) {
+  if (node === null || node === undefined) return undefined
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = findButton(child, label)
+      if (found !== undefined) return found
+    }
+    return undefined
+  }
+  if (typeof node !== 'object') return undefined
+  if (typeof node.type === 'function') return findButton(node.type(node.props ?? {}), label)
+  if (node.type === 'button') {
+    const children = node.children || []
+    if (children.some((child) => typeof child === 'string' && child === label)) return node
+  }
+  for (const child of node.children || []) {
+    const found = findButton(child, label)
+    if (found !== undefined) return found
+  }
+  return undefined
+}
+
+function confirmationFixture() {
+  const card = {
+    version: 1,
+    task: {
+      name: '发布 v0.2.0',
+      purpose: '审查并发布版本',
+      source: 'path',
+      draftPath: 'workflows/release.dwf.ts',
+      confirmationId: 'dwfcfm-test',
+      expiresAt: '2026-12-05T03:00:00.000Z',
+      phaseCount: 2,
+      agentCount: 2,
+      commandCount: 3,
+      artifactCount: 1,
+      holeCount: 0,
+      modelCount: 0,
+      scriptLines: 8,
+    },
+    impact: {
+      level: 'high',
+      summary: '本次运行将修改本地与远程状态',
+      changes: [
+        { label: '创建 Git 提交', tone: 'local' },
+        { label: '推送远程', tone: 'remote' },
+      ],
+      risks: ['推送后通常无法自动回滚。'],
+      permissions: [{ label: '执行 git', detail: '以当前用户权限运行。' }],
+    },
+    config: { maxConcurrency: 3, models: [], expiresAt: '2026-12-05T03:00:00.000Z' },
+    phases: [
+      {
+        index: 1,
+        name: '并行审查',
+        description: '独立审查代码质量与发布流程',
+        loop: false,
+        parallel: true,
+        agents: ['发布审查·代码', '发布审查·流程'],
+        commands: [],
+        artifacts: [],
+        holes: [],
+        dependsOn: [],
+      },
+      {
+        index: 2,
+        name: '合并主干并打标',
+        description: '合并 main、创建 tag 并推送远程仓库',
+        loop: false,
+        parallel: false,
+        agents: [],
+        commands: [{ name: 'git', count: 1, samples: [{ args: ['push', 'origin', 'main'], dynamicArgs: false, line: 4, risk: 'remote', effects: [] }], risk: 'remote', effects: [] }],
+        artifacts: [{ id: 'release-report', kind: 'markdown', primary: true, phase: '合并主干并打标' }],
+        holes: [],
+        dependsOn: ['并行审查'],
+      },
+    ],
+    commands: [{ name: 'git', count: 2, samples: [{ args: ['commit', '-m', 'release'], dynamicArgs: false, line: 2 }], risk: 'remote', effects: ['推送 Git 提交或 tag 到远程仓库'] }],
+    artifacts: [{ id: 'release-report', kind: 'markdown', primary: true, phase: '合并主干并打标' }],
+    holes: [],
+    script: 'phase("并行审查", "独立审查")\nphase("合并主干并打标", "合并并推送")\n',
+    scriptLines: 2,
+    actions: { approve: '批准运行', revise: '请求修改', cancel: '取消' },
+  }
+  return {
+    card,
+    detail: confirmationDetail(card),
+  }
+}
+
+test('confirmation composer parses only its own structured question', () => {
+  const contribution = loadClient()
+  const { detail } = confirmationFixture()
+  const pending = {
+    kind: 'question',
+    key: 'question:session-1:call-1',
+    questions: [{ id: 'confirm-workflow', header: '动态工作流确认', detail }],
+    review: undefined,
+  }
+  assert.equal(contribution.module.__selectWorkflowConfirmation(pending), pending)
+  const parsed = contribution.module.__parseConfirmationDetail(detail)
+  assert.equal(parsed.task.name, '发布 v0.2.0')
+  assert.equal(parsed.phases[0].parallel, true)
+  assert.equal(parsed.phases[1].dependsOn[0], '并行审查')
+
+  assert.equal(contribution.module.__selectWorkflowConfirmation({ ...pending, review: [] }), null)
+  assert.equal(contribution.module.__selectWorkflowConfirmation({
+    ...pending,
+    questions: [{ id: 'other', header: '确认', detail: '普通问题' }],
+  }), null)
+  assert.equal(contribution.module.__selectWorkflowConfirmation({ ...pending, kind: 'approval' }), null)
+})
+
+test('confirmation dialog renders the structured plan and its actions', () => {
+  const contribution = loadClient()
+  const { detail } = confirmationFixture()
+  const pending = {
+    kind: 'question',
+    key: 'question:session-1:call-1',
+    questions: [{ id: 'confirm-workflow', header: '动态工作流确认', detail }],
+    review: undefined,
+    answer: async () => undefined,
+    engage: () => undefined,
+  }
+  const tree = contribution.module.__ConfirmationDialog({ matched: pending, sessionId: 'session-1' })
+  assert.ok(findText(tree, '发布 v0.2.0'))
+  assert.ok(findText(tree, '本次运行将修改本地与远程状态'))
+  assert.ok(findText(tree, '阶段编排'))
+  assert.ok(findText(tree, '并行审查'))
+  assert.ok(findButton(tree, '批准运行'))
+  assert.ok(findButton(tree, '请求修改'))
+  assert.ok(findButton(tree, '取消'))
 })

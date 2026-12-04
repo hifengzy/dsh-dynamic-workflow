@@ -29,6 +29,34 @@ export interface PhaseNode {
    * phase that has not started yet; runtime events still win once it runs.
    */
   agents?: string[]
+  /** Optional one-line purpose authored as `phase("name", "description")`. */
+  description?: string
+  /**
+   * True when the phase issues asks inside a fan-out (array map/forEach/...) or
+   * a `Promise.all`. The confirmation plan uses it for the "并行" badge; it is
+   * a static hint, not a scheduling guarantee.
+   */
+  parallel?: boolean
+}
+
+/** One literal `world.run` call site. Runtime expressions are not observed. */
+export interface CommandSite {
+  cmd: string
+  /** Literal arguments in order; a runtime argument contributes no entry. */
+  args: string[]
+  /** True when at least one argument is a runtime expression (args is partial). */
+  dynamicArgs: boolean
+  line: number
+  phase?: string
+}
+
+/** One artifact declaration call site, used to group artifacts by phase. */
+export interface ArtifactSite {
+  id: string
+  kind: ArtifactDecl['kind']
+  primary: boolean
+  line: number
+  phase?: string
 }
 
 export interface PhaseEdge {
@@ -51,6 +79,8 @@ export interface HoleDecl {
   column: number
   /** True for the already-filled form `hole<T>(name, prompt, body)`. */
   filled: boolean
+  /** Phase the hole call sits in, when one is visible above it. */
+  phase?: string
 }
 
 /** Everything the confirmation window shows, derived statically at submit time. */
@@ -59,7 +89,11 @@ export interface ScriptManifest {
   edges: PhaseEdge[]
   /** Distinct `world.run` command literals, in first-appearance order. */
   commands: string[]
+  /** Every literal `world.run` call site, for the plan's per-phase command chips. */
+  commandSites: CommandSite[]
   artifacts: ArtifactDecl[]
+  /** Every artifact declaration site, for grouping and risk attribution. */
+  artifactSites: ArtifactSite[]
   holes: HoleDecl[]
   /** Literal subagent names, in first-appearance order. */
   agents: string[]
@@ -68,7 +102,7 @@ export interface ScriptManifest {
 }
 
 export function emptyManifest(): ScriptManifest {
-  return { phases: [], edges: [], commands: [], artifacts: [], holes: [], agents: [], models: [] }
+  return { phases: [], edges: [], commands: [], commandSites: [], artifacts: [], artifactSites: [], holes: [], agents: [], models: [] }
 }
 
 /** A half-open interval of the journal used to replay one facet of a resumed run. */
@@ -170,6 +204,10 @@ export interface ConfirmationPayload {
   confirmationId: string
   status: 'awaiting_confirmation'
   runName: string
+  /** One sentence the author supplied about what the run is for. */
+  purpose?: string
+  /** Where the script came from; `saved` inherits the saved workflow's description. */
+  source?: 'inline' | 'path' | 'saved'
   draftPath: string
   script: string
   manifest: ScriptManifest

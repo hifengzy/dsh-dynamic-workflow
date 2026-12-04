@@ -194,3 +194,10 @@
 
 - **决策**：插件被禁用/移除时，已注册的命令与工具随 Cordis 上下文销毁立即消失；进行中的 run 标记 `stopped/interrupted`（进程退出亦然）；`.dsh-workflows/` 数据保留，重新启用后可经 `ListWorkflowRuns` 看到并按 `ResumeWorkflowRun` 继续。
 - **理由**：DT 要求插件管理可开可关；不允许禁用后仍有后台模型开销。
+
+## D27 确认窗：conversation.composer chain 接管 + 结构化 detail 标记
+
+- **决策**：不再只把确认信息拼成长文本交给宿主问题卡片。Host 侧由 `engine/confirmation.ts` 生成结构化 `ConfirmationCard`，并把同一份卡片以 base64 标记追加到问题 `detail` 的可读 Markdown 之后；Web Client 在 `conversation.composer` chain 以 `priority: -100` 注册自己的 composer，selector 只接管「单个 question + detail 含本插件标记 + 非只读 review」的请求，其余问题（含原生 plan-review/approval）交给原生 composer。弹窗用五层信息组织：任务概览、执行影响与权限、执行计划、执行详情、操作。
+- **理由**：DSH 的 slot chain 是公开的插件扩展点，优先级低于原生提问 composer（0）即可在选举时先命中；`detail` 是 Host↔Client 已有且跨客户端持久化的承载字段，不需要新增 typert Remote 或私有 HTTP 路由。标记用 base64，避免脚本里的 `-->` 破坏 HTML 注释，也避免把 JSON 直接暴露在降级 Markdown 里。富 UI 不可用时仍有可读 Markdown，D4 的「对话门控」语义没有被绕开。
+- **影响**：确认问题新增第三个选项「请求修改」；`askConfirmation` 从字符串返回改为 `{ outcome, feedback? }`；`create_workflow` 新增 `purpose`；`phase(name, description?)` 新增可选说明；analyzer 增记 `commandSites` / `artifactSites` / phase `parallel` / 洞所属 stage。命令影响按命令名 + **字面量**参数保守推导，运行时参数明确标注不可预知；同一命令跨阶段混合读写时命令页签显示聚合风险，阶段明细仍按站点展示。
+- **替代方案**：自建 Host↔Client Remote（需代码生成与协议版本管理，成本高）；把全部信息塞进 `intent: plan-review`（原生卡片只显示标题/两行摘要，且最多两个选项）；只优化 Markdown（无法提供页签、展开与固定操作区）。

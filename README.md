@@ -47,9 +47,11 @@ parallel leaves, human approval, and a receipt**.
 
 ## What you gain, concretely
 
-- **A plan you approve, not a plan you discover.** The confirmation card lists the
-  phase graph, the exact `world.run` command names, concurrency, and the full
-  script. Nothing runs before you say yes.
+- **A plan you approve, not a plan you discover.** The confirmation card is organized
+  as task overview, impact & permissions, execution plan, and execution details. Phase
+  descriptions, responsible agents, dependencies, commands, and artifacts are visible at
+  a glance; the full script is one click away. Nothing runs before you say yes, and
+  **Request changes** returns feedback to the agent without creating a run.
 - **Deterministic verification.** Commands are whitelisted by being compile-time
   string literals; exit codes are values the script branches on, so a model can
   no longer talk its way past a failing test.

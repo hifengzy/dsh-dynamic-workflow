@@ -12,6 +12,7 @@ import { compileSnippet, runSnippet, EVAL_RETURN_CAP } from './engine/eval.js';
 import { compileScript } from './engine/compiler.js';
 import { findSaved, listSaved, normalizeMeta, savedWorkflowPath, serializeSaved, splitMetadata, stripMetadata, validName, validateArgs, writeSaved, } from './engine/saved.js';
 import { resolveInside } from './engine/world.js';
+import { buildConfirmationCard, confirmationDetail, confirmationMarkdown, CONFIRMATION_ACTIONS, } from './engine/confirmation.js';
 import { askConfirmation, authoringText, ensureWorkspace, renderNotice, startWorkflowJob } from './harness.js';
 const TEXT_OUTPUT = {
     type: 'object',
@@ -43,19 +44,18 @@ function phaseGraphText(snapshot) {
     const edges = (snapshot.edges ?? []).filter((e) => e.from !== e.to).map((e) => `${e.from} → ${e.to}`);
     return `${snapshot.phases.length} 个节点：${nodes}${edges.length > 0 ? `\n依赖箭头：${edges.join('；')}` : ''}`;
 }
-function confirmationText(payload, scriptCap) {
-    const manifest = payload.manifest;
-    const script = payload.script.length > scriptCap ? `${payload.script.slice(0, scriptCap)}\n…（脚本较长，全文见草稿文件 ${payload.draftPath}）` : payload.script;
+function confirmationQuestion(payload) {
+    const phases = payload.manifest.phases.length;
+    const commands = payload.manifest.commands.length;
+    return `批准运行「${payload.runName}」？${phases} 个阶段、${commands} 条命令。`;
+}
+function reviseText(draftPath, feedback) {
     return [
-        `待确认：${payload.runName}`,
-        `phase 图：${phaseGraphText({ phases: manifest.phases, edges: manifest.edges })}`,
-        `将执行的命令集：${manifest.commands.length > 0 ? manifest.commands.join(', ') : '（无 world.run）'}`,
-        `并发上限：${payload.maxConcurrency ?? 5}　子代理模型：${payload.subagentModel ?? '（继承会话模型）'}`,
-        `artifact：${manifest.artifacts.length > 0 ? manifest.artifacts.map((a) => `${a.id}(${a.kind}${a.primary ? ', primary' : ''})`).join(', ') : '（无）'}`,
-        `洞（等待补写）：${manifest.holes.length > 0 ? manifest.holes.map((h) => `${h.name}: ${h.type}`).join(', ') : '（无）'}`,
-        `草稿：${payload.draftPath}`,
-        '脚本全文：',
-        script,
+        '用户要求修改，**尚未运行任何东西**。',
+        `修改意见：${feedback !== undefined && feedback !== '' ? feedback : '（用户没有填写具体意见；先问清要改什么，再编辑脚本）'}`,
+        `草稿：${draftPath}`,
+        '',
+        '下一步：按修改意见编辑草稿文件，然后以 `path` 重新提交同一工具，重新进入确认；不要重发内联全文。',
     ].join('\n');
 }
 /**
@@ -100,9 +100,9 @@ async function gateCrossSession(ctx, agent, service, workspace, runId, action) {
         question: `对另一个会话的 run 执行${action === 'amend' ? '修订' : '续跑'}？`,
         detail: `该 run 由会话 ${owner} 启动，当前状态 ${snapshot?.status ?? '未知'}。跨会话操作需要你确认（FR-329）。`,
     });
-    if (decision === 'approve')
+    if (decision.outcome === 'approve')
         return 'ok';
-    if (decision === 'reject')
+    if (decision.outcome === 'reject' || decision.outcome === 'revise')
         return 'cancelled';
     throw new Error('跨会话操作需要用户确认，但本会话无法弹出确认卡；请在属主会话操作，或让用户确认后再由属主会话执行（FR-329）。');
 }
@@ -141,12 +141,13 @@ export function registerWorkflowTools(ctx, config, service, escalations, authori
     // -------------------------------------------------------------------------
     ctx.tools.register(defineTool({
         name: 'create_workflow',
-        description: 'Submit a dynamic-workflow script. Exactly one of script (inline) or path (a file, usually the draft a previous diagnostic named) is required. The script is type-checked against the workflow facade; on failure the result lists {file}:{line}:{col} diagnostics, the draft path, and states that nothing ran. On success nothing runs yet: the result carries the confirmation payload (phase graph, world.run command set, script text) and the run starts only after the user approves.',
+        description: 'Submit a dynamic-workflow script. Exactly one of script (inline) or path (a file, usually the draft a previous diagnostic named) is required. The script is type-checked against the workflow facade; on failure the result lists {file}:{line}:{col} diagnostics, the draft path, and states that nothing ran. On success nothing runs yet: the result carries the confirmation payload (phase graph, world.run command set, script text) and the run starts only after the user approves. Pass purpose so the confirmation card states what the run is for.',
         parameters: {
             script: { type: 'string', description: 'Inline script. It is written to the draft directory before compiling and the response names that file.' },
             path: { type: 'string', description: 'Workspace-relative path of a script file, usually a draft named by an earlier diagnostic.' },
             saved: { type: 'json', description: 'Run a saved workflow by name: { "name": string, "args"?: object }. Exactly one of script, path or saved.' },
             name: { type: 'string', description: 'Short run label in the user’s language; it names the draft file and the run everywhere.' },
+            purpose: { type: 'string', description: 'One sentence in the user’s language: what this run is for. Shown at the top of the confirmation card; saved workflows fall back to their description.' },
             args: { type: 'object', description: 'Values exposed to the script as args (default {}).', additionalProperties: true },
             max_concurrency: { type: 'integer', description: 'Cap on subagents in flight at once. Only set it when the user asks to limit parallelism.' },
             subagent_model: { type: 'string', description: '"provider/model" or a bare model id. Only set it when the user named that model.' },
@@ -168,6 +169,8 @@ export function registerWorkflowTools(ctx, config, service, escalations, authori
             let inlinePath = args.path;
             let runArgs = args.args;
             let runName = args.name;
+            let runPurpose = typeof args.purpose === 'string' ? args.purpose.trim() : '';
+            const source = savedSpec !== undefined ? 'saved' : inlinePath !== undefined ? 'path' : 'inline';
             if (savedSpec !== undefined) {
                 if (typeof savedSpec.name !== 'string' || savedSpec.name.trim() === '')
                     throw new Error('saved.name 必须是非空字符串');
@@ -185,6 +188,8 @@ export function registerWorkflowTools(ctx, config, service, escalations, authori
                 inlineScript = saved.script;
                 runArgs = validated.values;
                 runName = args.name ?? saved.meta.name;
+                if (runPurpose === '' && saved.meta.description.trim() !== '')
+                    runPurpose = saved.meta.description.trim();
             }
             else if (inlinePath !== undefined && runArgs !== undefined) {
                 // FR-312: a path-declared script validates its args against the block.
@@ -202,6 +207,8 @@ export function registerWorkflowTools(ctx, config, service, escalations, authori
                 owner: agent,
                 workspace,
                 ...(runName !== undefined ? { name: runName } : {}),
+                ...(runPurpose !== '' ? { purpose: runPurpose } : {}),
+                source,
                 ...(inlineScript !== undefined ? { script: inlineScript } : {}),
                 ...(inlinePath !== undefined ? { path: inlinePath } : {}),
                 ...(runArgs !== undefined ? { args: runArgs } : {}),
@@ -216,29 +223,44 @@ export function registerWorkflowTools(ctx, config, service, escalations, authori
                 return { ok: false, text: formatDiagnostics(prepared.diagnostics, prepared.draftPath) };
             }
             const payload = prepared.payload;
-            const card = confirmationText(payload, 8000);
+            const confirmationCard = buildConfirmationCard(payload);
+            const detail = confirmationDetail(confirmationCard);
+            const markdown = confirmationMarkdown(confirmationCard, 8000);
             const confirmation = setting(config.confirmation, 'dialog');
             if (confirmation === 'auto') {
                 return await startApproved(payload.confirmationId, exec, true);
             }
             if (confirmation === 'dialog') {
                 const decision = await askConfirmation(ctx, agent, exec.signal, {
-                    question: `批准运行「${payload.runName}」？${payload.manifest.phases.length} 个 phase、${payload.manifest.commands.length} 条命令。`,
-                    detail: card,
+                    question: confirmationQuestion(payload),
+                    detail,
+                    options: [
+                        { label: CONFIRMATION_ACTIONS.approve, description: '按当前计划在后台启动；完成会自动通知。' },
+                        { label: CONFIRMATION_ACTIONS.revise, description: '不启动；把修改意见写回主 agent，改脚本后重新确认。' },
+                        { label: CONFIRMATION_ACTIONS.cancel, description: '不启动；保留草稿，之后可重新提交。' },
+                    ],
+                    approveLabel: CONFIRMATION_ACTIONS.approve,
+                    rejectLabel: CONFIRMATION_ACTIONS.cancel,
+                    reviseLabel: CONFIRMATION_ACTIONS.revise,
+                    allowFeedback: true,
                 });
-                if (decision === 'approve')
+                if (decision.outcome === 'approve')
                     return await startApproved(payload.confirmationId, exec, true);
-                if (decision === 'reject') {
+                if (decision.outcome === 'reject') {
                     const rejected = service.reject(payload.confirmationId);
                     return { ok: false, text: rejected.message };
+                }
+                if (decision.outcome === 'revise') {
+                    service.reject(payload.confirmationId);
+                    return { ok: false, text: reviseText(payload.draftPath, decision.feedback) };
                 }
             }
             return {
                 ok: true,
                 text: [
-                    `${card}`,
+                    `${markdown}`,
                     '',
-                    `**尚未运行任何东西。** 把上面的 phase 图、命令集与脚本给用户看，取得明确同意后调用 confirm_workflow(confirmation_id="${payload.confirmationId}", approve=true)；用户不同意就传 approve=false。`,
+                    `**尚未运行任何东西。** 把上面的任务概览、执行影响、执行计划与脚本给用户看，取得明确同意后调用 confirm_workflow(confirmation_id="${payload.confirmationId}", approve=true)；用户不同意就传 approve=false。`,
                 ].join('\n'),
                 data: JSON.stringify(payload),
             };
@@ -394,9 +416,10 @@ export function registerWorkflowTools(ctx, config, service, escalations, authori
                         question: `片段包含 world.run 命令（${commands.join(', ')}），执行吗？`,
                         detail: code.length > 4000 ? `${code.slice(0, 4000)}\n…（截断）` : code,
                     });
-                    if (decision === 'reject')
+                    if (decision.outcome === 'reject' || decision.outcome === 'revise') {
                         return { ok: false, text: '已取消：未执行任何命令，也未留任何记录。' };
-                    if (decision === 'unavailable') {
+                    }
+                    if (decision.outcome === 'unavailable') {
                         return {
                             ok: false,
                             text: `片段包含 world.run（${commands.join(', ')}）。请先征得用户同意，然后带 confirm_world_run=true 重新调用；本次未执行任何命令。`,

@@ -92,3 +92,13 @@
 - Host 侧新增两条带标签进度行：`[phase] <name>`（每个 phase 进入时）与 `[phase-agents] <JSON>`（批准后从 manifest 静态归属发出）。analyzer 按 phase 标记与 `ask` 调用归属字面量子代理名，写入 `PhaseNode.agents?`；运行时事件仍覆盖静态归属。旧 run 没有这两条行时，时间轴退回 manifest + `[agent]` 事件。job 结算会清空 progress，因此最后一个 `[phase]` 作为兜底；`stopped` 被 registry 映射为 `completed` 时按 job 的 `detail` 修正为「已停止/已中断」。
 - 右侧栏：客户端注册 `sidebarRightTabs` 页类型 `dynamic-workflow-phase`（`id: dsh-dynamic-workflow/phase-detail`，`multiple: true`）与 `sidebar.right.pane.tab` / `.title` 两个 keyed slot；打开参数 `{ jobId, phase, sessionId }`，详情页独立订阅 jobs 快照并按阶段过滤。页面刷新后导航参数不保留，详情页会提示重新打开，而不会猜一个阶段。
 - 验证：`npm test` 68 项全通过（新增 analyzer phase→agents、Host `[phase]`/`[phase-agents]`、client 时间轴/详情页）；`npm run typecheck` 通过；用假宿主 + 真实 `client.js` 在 Chromium 中渲染时间轴与阶段详情并截图核对（`/tmp/dwf-preview`，未入库）。**待实机复验**：客户端 bundle 改动需重启 DSH App 或重载插件后，在真实会话点开浮层/阶段标签页；当前会话的 Web GUI 不带插件热重载，本轮未在桌面 App 内完成该点击验收。
+
+## 结构化确认窗（2026-12-05）
+
+- 需求：确认弹窗从「纯文本堆砌」改为五层结构化信息：任务概览、执行影响与权限、执行计划、执行详情、操作；用户按「理解任务 → 了解影响 → 检查计划 → 按需审查脚本 → 批准执行」决策。新增 PRD UI-452–459，更新 AC-502。
+- Host：新增 `src/engine/confirmation.ts`；`create_workflow` 支持 `purpose`，`phase(name, description?)` 支持一句话说明；analyzer 记录阶段说明、并行提示、命令/产物站点与洞所属阶段；确认问题带三个选项（批准运行/请求修改/取消），`askConfirmation` 返回 `{ outcome, feedback? }`；「请求修改」不创建 run，返回修改意见与草稿路径。
+- Client：在 `conversation.composer` chain 以 `priority: -100` 注册确认 composer，只接管 `detail` 带 `<!-- dwf-confirmation:v1:<base64> -->` 标记的问题；弹窗含三页签（执行计划/命令与权限/脚本）、阶段时间轴（展开/全部展开）、影响横幅、固定底部操作与「请求修改」输入框；其余问题仍由原生 composer 处理。
+- 降级：Question detail 同时包含可读 Markdown 与结构化标记；无富客户端的宿主显示 Markdown，仍可走原问题卡片/对话确认。
+- 验证：`npm run typecheck`、`npm test` 73/73 通过（新增结构化卡片推导、phase 说明/并行/命令与产物站点、请求修改不创建 run、composer 解析与渲染）。视觉：用真实 `client.js`（React SSR + 交互 bundle）+ 假 question carrier 在 Chromium 900×1000 暗色 token 下渲染，核对首屏、展开阶段、命令与权限页签、脚本页签与请求修改态（预览在 `/tmp/dwf-preview`，未入库）。
+- **待实机复验**：真实 DSH 会话中的 composer chain 抢占需要重启 App 或重载客户端 bundle；本轮未在桌面 App 内完成「问题卡片被替换为富弹窗」的点击验收。最小步骤：重启 App → `/workflow` 提交一个小脚本 → 确认弹窗应显示三页签、任务概览与影响横幅 → 点「请求修改」填写意见 → 主 agent 收到反馈且未创建 run。
+- 已知边界：命令风险按命令名 + 字面量参数保守推导；运行时参数无法在批准时完全预知，弹窗与 Markdown 都明确说明。同一命令在多个阶段混合读写时，命令页签的风险徽标是聚合值（阶段明细仍按站点展示）。

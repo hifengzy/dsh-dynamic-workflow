@@ -7,6 +7,7 @@ import { compileScript } from '../dist/engine/compiler.js'
 import { Journal } from '../dist/engine/journal.js'
 import { executeScript } from '../dist/engine/runtime.js'
 import { snapshotFromDisk } from '../dist/engine/store.js'
+import { buildConfirmationCard, confirmationDetail, confirmationMarkdown, parseConfirmationDetail } from '../dist/engine/confirmation.js'
 
 const workspace = mkdtempSync(join(tmpdir(), 'dwf-test-'))
 mkdirSync(join(workspace, '.dsh-workflows'), { recursive: true })
@@ -367,4 +368,75 @@ test('the artifact store refuses a 17th version and keeps the old ones', async (
     assert.equal(written.artifactPath.endsWith(`/v${version}/content.md`), true)
   }
   await assert.rejects(() => files.publishMarkdown('report', ARTIFACT_VERSION_CAP + 1, 'x'), /16 个版本/)
+})
+
+test('phase descriptions, parallel hints and command/artifact sites feed the confirmation card', () => {
+  const result = compile(`
+phase("并行审查", "独立审查代码质量与发布流程");
+const code = agent("发布审查·代码");
+const flow = agent("发布审查·流程");
+await Promise.all([code.ask("审查代码"), flow.ask("审查发布流程")]);
+phase("发布门控", "检查工作区、分支、版本、构建及测试");
+const gate = await world.run("git", ["status", "--porcelain"]);
+phase("合并主干并打标", "合并 main、创建 tag 并推送远程仓库");
+await world.run("git", ["merge", "main"]);
+await world.run("git", ["push", "origin", "main"]);
+artifact.markdown("release-report", "# 报告", { title: "报告", primary: true });
+return { gate: gate.exitCode };
+`)
+  assert.equal(result.ok, true, JSON.stringify(result.diagnostics ?? []))
+  const phases = result.manifest.phases
+  assert.deepEqual(phases.map((phase) => phase.description), [
+    '独立审查代码质量与发布流程',
+    '检查工作区、分支、版本、构建及测试',
+    '合并 main、创建 tag 并推送远程仓库',
+  ])
+  assert.equal(phases[0].parallel, true)
+  assert.equal(phases[0].agents.length, 2)
+  assert.deepEqual(result.manifest.commandSites.map((site) => [site.cmd, site.args[0], site.phase]), [
+    ['git', 'status', '发布门控'],
+    ['git', 'merge', '合并主干并打标'],
+    ['git', 'push', '合并主干并打标'],
+  ])
+  assert.equal(result.manifest.artifactSites[0].phase, '合并主干并打标')
+
+  const card = buildConfirmationCard({
+    confirmationId: 'dwfcfm-test',
+    status: 'awaiting_confirmation',
+    runName: '发布 v0.2.0',
+    purpose: '审查并发布版本',
+    source: 'path',
+    draftPath: 'workflows/release.dwf.ts',
+    script: 'script',
+    manifest: result.manifest,
+    maxConcurrency: 3,
+    expiresAt: '2026-12-05T03:00:00.000Z',
+  })
+  assert.equal(card.phases[0].parallel, true)
+  assert.equal(card.phases[1].commands[0].name, 'git')
+  assert.deepEqual(card.phases[1].dependsOn, [])
+  assert.deepEqual(card.phases[2].dependsOn, ['发布门控'])
+  assert.equal(card.phases[2].artifacts[0].id, 'release-report')
+  assert.equal(card.impact.level, 'high')
+  assert.ok(card.impact.risks.some((risk) => risk.includes('无法自动回滚')))
+  assert.ok(card.impact.changes.some((chip) => chip.tone === 'remote'))
+
+  const detail = confirmationDetail(card)
+  assert.match(detail, /## 任务概览/)
+  assert.match(detail, /## 执行影响与权限/)
+  assert.match(detail, /## 执行计划/)
+  assert.match(detail, /## 执行详情/)
+  assert.match(detail, /## 脚本/)
+  assert.match(detail, /本次运行将修改本地与远程状态/)
+  const parsed = parseConfirmationDetail(detail)
+  assert.ok(parsed !== undefined)
+  assert.equal(parsed.task.name, '发布 v0.2.0')
+  assert.equal(parsed.phases[1].name, '发布门控')
+  assert.equal(parseConfirmationDetail(confirmationMarkdown(card)), undefined)
+})
+
+test('a phase description must be a compile-time string literal', () => {
+  const result = compile('const description = "从变量来";\nphase("阶段", description);\nreturn 1;')
+  assert.equal(result.ok, false)
+  assert.ok(result.diagnostics.some((diagnostic) => diagnostic.code === '9004' && /说明/.test(diagnostic.message)))
 })

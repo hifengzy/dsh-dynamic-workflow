@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { apply } from '../dist/index.js'
 import { WorkflowService } from '../dist/engine/service.js'
+import { parseConfirmationDetail } from '../dist/engine/confirmation.js'
 
 /**
  * Build a fake Cordis context that records registrations and mimics Cordis's
@@ -37,11 +38,15 @@ function fakeContext(workspace, options = {}) {
     },
   }
   services.set('workingDirectory', { async ensure() { return workspace } })
+  const asked = []
   if (options.answers !== undefined) {
     services.set('userQuestions', {
-      async ask() {
+      async ask(request) {
+        asked.push(request)
         const answer = options.answers.shift() ?? '取消'
-        return { answers: [{ id: 'confirm-workflow', selected: [answer] }] }
+        const feedback = options.feedback !== undefined ? options.feedback.shift() : undefined
+        const selected = Array.isArray(answer) ? answer : [answer]
+        return { answers: [{ id: 'confirm-workflow', selected, ...(feedback !== undefined ? { custom: feedback } : {}) }] }
       },
     })
   }
@@ -112,6 +117,7 @@ function fakeContext(workspace, options = {}) {
     commands,
     activated,
     services,
+    asked,
     jobLines,
     jobProgress,
     releaseAll: () => { for (const release of releases.splice(0)) release() },
@@ -209,14 +215,20 @@ test('authoring gate, compile diagnostics, confirmation and background run', asy
   assert.match(broken.text, /命令名必须是编译期字符串字面量/)
 
   // A clean script stops at the confirmation gate.
-  const prepared = await tools.get('create_workflow').execute({ script: SCRIPT, name: '冒烟' }, EXEC)
+  const prepared = await tools.get('create_workflow').execute({ script: SCRIPT, name: '冒烟', purpose: '验证确认窗与后台运行闭环' }, EXEC)
   assert.equal(prepared.ok, true, prepared.text)
-  assert.match(prepared.text, /待确认/)
-  assert.match(prepared.text, /phase 图/)
-  assert.match(prepared.text, /将执行的命令集：node/)
-  assert.match(prepared.text, /report\(markdown, primary\)/)
+  assert.match(prepared.text, /## 任务概览/)
+  assert.match(prepared.text, /验证确认窗与后台运行闭环/)
+  assert.match(prepared.text, /## 执行影响与权限/)
+  assert.match(prepared.text, /## 执行计划/)
+  assert.match(prepared.text, /## 执行详情/)
+  assert.match(prepared.text, /## 脚本/)
+  assert.match(prepared.text, /命令白名单：node/)
+  assert.match(prepared.text, /report（markdown，primary，验证）/)
   const payload = JSON.parse(prepared.data)
   assert.equal(payload.status, 'awaiting_confirmation')
+  assert.equal(payload.purpose, '验证确认窗与后台运行闭环')
+  assert.equal(payload.source, 'inline')
   assert.deepEqual(payload.manifest.phases.map((p) => p.name), ['盘点', '验证'])
 
   // Approving starts the run; the completion notice is not sent (notifyOnSettle false).
@@ -242,6 +254,49 @@ test('authoring gate, compile diagnostics, confirmation and background run', asy
   assert.ok(snapshot.artifacts.some((artifact) => artifact.id === 'report' && artifact.primary === true))
   assert.ok(snapshot.presets.some((preset) => preset.id === 'progress' && preset.kind === 'metrics' && preset.primary === false))
   assert.ok(existsSync(join(workspace, '.dsh-workflows', 'runs', runId, 'journal.jsonl')))
+})
+
+test('the dialog carries the structured card and turns change requests into feedback', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-host-confirm-'))
+  const { ctx, tools, activated, asked } = fakeContext(workspace, {
+    answers: [[], ['请求修改']],
+    feedback: ['第 3 阶段不要合并 main；先给我看发布门控结果', undefined],
+  })
+  const { config } = makeConfig({ confirmation: 'dialog' })
+  apply(ctx, config)
+  await tools.get('load_workflow_authoring').execute({}, EXEC)
+  const prepared = await tools.get('create_workflow').execute(
+    { script: SCRIPT, name: '发布演练', purpose: '演练确认窗的影响与修改意见回流' },
+    EXEC,
+  )
+  assert.equal(prepared.ok, false, prepared.text)
+  assert.match(prepared.text, /尚未运行任何东西/)
+  assert.match(prepared.text, /请求修改|修改意见/)
+  assert.match(prepared.text, /不要合并 main/)
+  assert.equal(activated.length, 0, 'a change request must not start a run')
+
+  // A label-only change request (the generic question card path) is a revise
+  // too, and asks for specific feedback rather than starting anything.
+  const second = await tools.get('create_workflow').execute(
+    { script: SCRIPT, name: '发布演练 2', purpose: '覆盖只选请求修改、不填意见的路径' },
+    EXEC,
+  )
+  assert.equal(second.ok, false, second.text)
+  assert.match(second.text, /用户没有填写具体意见/)
+  assert.equal(activated.length, 0)
+
+  assert.equal(asked.length, 2)
+  const question = asked[0].questions[0]
+  assert.equal(question.header, '动态工作流确认')
+  assert.deepEqual(question.options.map((option) => option.label), ['批准运行', '请求修改', '取消'])
+  const card = parseConfirmationDetail(question.detail)
+  assert.ok(card !== undefined, 'question detail carries the structured card')
+  assert.equal(card.task.name, '发布演练')
+  assert.equal(card.task.purpose, '演练确认窗的影响与修改意见回流')
+  assert.equal(card.phases.length, 2)
+  assert.equal(card.phases[1].commands[0].name, 'node')
+  assert.equal(card.phases[1].artifacts.find((artifact) => artifact.id === 'report').phase, '验证')
+  assert.ok(card.impact.changes.some((chip) => chip.label.includes('子代理')))
 })
 
 test('the slash command queues an authoring directive for the agent', async () => {
@@ -276,7 +331,7 @@ test('a settings change applies without restarting the plugin', async () => {
     EXEC,
   )
   assert.equal(prepared.ok, true, prepared.text)
-  assert.match(prepared.text, /待确认/)
+  assert.match(prepared.text, /## 任务概览/)
 
   // The confirmation mode is read per call as well.
   values.confirmation = 'auto'

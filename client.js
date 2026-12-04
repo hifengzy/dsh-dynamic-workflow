@@ -500,6 +500,845 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Confirmation window skin. It reuses the native dialog geometry and theme
+     * tokens (layer-2 surface, mask, elevation) and stays a document-level
+     * overlay so the conversation underneath is never reflowed.
+     */
+    const CONFIRM_CSS = `
+      .dsh-dw-confirm-layer{position:fixed;inset:0;z-index:1200;display:flex;align-items:center;justify-content:center;padding:max(24px,var(--dsh-frame-overlay-top,24px)) 20px;pointer-events:auto}
+      .dsh-dw-confirm-mask{position:absolute;inset:var(--dsh-frame-chrome-top,0px) 0 0;background:var(--dsw-alias-bg-mask-1);backdrop-filter:var(--dsw-mask-blur)}
+      .dsh-dw-confirm-dialog{position:relative;z-index:1;display:flex;flex-direction:column;box-sizing:border-box;width:min(780px,100%);max-height:min(92dvh,980px);overflow:hidden;border:0;border-radius:var(--dsw-radius-panel,var(--dsw-radius-lg));background:var(--dsw-alias-bg-layer-2);box-shadow:var(--dsw-elevation-prominent);color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px;animation:dsh-dw-confirm-in .16s ease-out}
+      @keyframes dsh-dw-confirm-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+      @media(prefers-reduced-motion:reduce){.dsh-dw-confirm-dialog{animation:none}}
+      .dsh-dw-confirm-dialog:focus{outline:none}
+      .dsh-dw-confirm-head{flex:none;padding:22px 24px 16px}
+      .dsh-dw-confirm-eyebrow{display:flex;align-items:center;gap:6px;margin-bottom:6px;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px}
+      .dsh-dw-confirm-eyebrow-dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--dsw-alias-state-business-primary)}
+      .dsh-dw-confirm-title{margin:0;color:var(--dsw-alias-label-primary);font-size:20px;font-weight:600;line-height:28px;overflow-wrap:anywhere}
+      .dsh-dw-confirm-purpose{margin:6px 0 0;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px;overflow-wrap:anywhere}
+      .dsh-dw-confirm-purpose[data-empty="true"]{color:var(--dsw-alias-label-tertiary)}
+      .dsh-dw-confirm-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-top:12px;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px;font-variant-numeric:tabular-nums}
+      .dsh-dw-confirm-meta-item{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+      .dsh-dw-confirm-draft{display:flex;align-items:center;gap:4px;max-width:100%;margin-top:8px;overflow:hidden;color:var(--dsw-alias-label-tertiary);font-family:var(--dsw-font-mono);font-size:10px;line-height:15px;text-overflow:ellipsis;white-space:nowrap}
+      .dsh-dw-confirm-impact{flex:none;margin:0 24px;padding:12px 14px;border:1px solid color-mix(in srgb,var(--dsw-alias-state-warn-primary) 20%,transparent);border-radius:var(--dsw-radius-lg);background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 7%,transparent)}
+      .dsh-dw-confirm-impact[data-level="low"]{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 18%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 6%,transparent)}
+      .dsh-dw-confirm-impact-head{display:flex;align-items:flex-start;gap:7px;min-width:0}
+      .dsh-dw-confirm-impact-icon{flex:none;margin-top:2px;color:var(--dsw-alias-state-warn-primary)}
+      .dsh-dw-confirm-impact[data-level="low"] .dsh-dw-confirm-impact-icon{color:var(--dsw-alias-state-business-primary)}
+      .dsh-dw-confirm-impact-title{min-width:0;color:var(--dsw-alias-label-primary);font-size:13px;font-weight:600;line-height:20px;overflow-wrap:anywhere}
+      .dsh-dw-confirm-chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:9px}
+      .dsh-dw-confirm-chip{display:inline-flex;align-items:center;gap:4px;max-width:100%;padding:1px 8px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:18px;white-space:nowrap}
+      .dsh-dw-confirm-chip[data-tone="remote"]{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 13%,transparent);color:var(--dsw-alias-state-warn-primary)}
+      .dsh-dw-confirm-chip[data-tone="network"]{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 11%,transparent);color:var(--dsw-alias-state-business-primary)}
+      .dsh-dw-confirm-chip[data-tone="model"]{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 9%,transparent);color:var(--dsw-alias-state-business-primary)}
+      .dsh-dw-confirm-chip[data-tone="artifact"]{background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 11%,transparent);color:var(--dsw-alias-state-success-primary)}
+      .dsh-dw-confirm-chip-action{border:0;font:inherit;cursor:pointer}
+      @media(hover:hover){.dsh-dw-confirm-chip-action:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
+      .dsh-dw-confirm-impact-note{margin-top:8px;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px}
+      .dsh-dw-confirm-tabs{flex:none;display:flex;gap:4px;margin-top:16px;padding:0 24px;border-bottom:.5px solid var(--dsw-alias-border-l2);overflow-x:auto;scrollbar-width:none}
+      .dsh-dw-confirm-tabs::-webkit-scrollbar{display:none}
+      .dsh-dw-confirm-tab{flex:none;height:30px;padding:0 12px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;line-height:20px;font-weight:500;white-space:nowrap;cursor:pointer}
+      .dsh-dw-confirm-tab[data-active="true"]{background:var(--dsw-alias-markdown-tag);color:var(--dsw-alias-label-primary)}
+      .dsh-dw-confirm-tab:focus-visible,.dsh-dw-confirm-button:focus-visible,.dsh-dw-confirm-row:focus-visible,.dsh-dw-confirm-link:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+      @media(hover:hover){.dsh-dw-confirm-tab:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
+      .dsh-dw-confirm-body{flex:1;min-height:0;padding:16px 24px 18px;overflow-y:auto;overscroll-behavior:contain;--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}
+      .dsh-dw-confirm-section{margin-bottom:20px}
+      .dsh-dw-confirm-section:last-child{margin-bottom:0}
+      .dsh-dw-confirm-section-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}
+      .dsh-dw-confirm-section-title{display:inline-flex;align-items:center;gap:6px;color:var(--dsw-alias-label-secondary);font-size:12px;font-weight:600;line-height:18px}
+      .dsh-dw-confirm-count{color:var(--dsw-alias-label-tertiary);font-size:11px;font-weight:400;font-variant-numeric:tabular-nums}
+      .dsh-dw-confirm-link{padding:2px 6px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:11px;line-height:16px;cursor:pointer}
+      @media(hover:hover){.dsh-dw-confirm-link:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}}
+      .dsh-dw-confirm-plan{display:flex;flex-direction:column;min-width:0}
+      .dsh-dw-confirm-phase{display:flex;gap:10px;min-width:0}
+      .dsh-dw-confirm-rail{display:flex;flex:none;flex-direction:column;align-items:center;width:22px;padding-top:8px}
+      .dsh-dw-confirm-number{display:inline-flex;flex:none;align-items:center;justify-content:center;box-sizing:border-box;width:22px;height:22px;border:1px solid var(--dsw-alias-border-l2);border-radius:50%;color:var(--dsw-alias-label-tertiary);font-size:10px;line-height:1;font-variant-numeric:tabular-nums}
+      .dsh-dw-confirm-phase[data-expanded="true"] .dsh-dw-confirm-number{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 45%,var(--dsw-alias-border-l2));color:var(--dsw-alias-state-business-primary)}
+      .dsh-dw-confirm-connector{flex:1;width:1px;min-height:14px;margin:4px 0;background:var(--dsw-alias-border-l2)}
+      .dsh-dw-confirm-phase-cell{flex:1;min-width:0;padding-bottom:8px}
+      .dsh-dw-confirm-row{display:block;box-sizing:border-box;width:100%;margin:0;padding:7px 9px;border:0;border-radius:var(--dsw-radius-md);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
+      @media(hover:hover){.dsh-dw-confirm-row:hover{background:var(--dsw-alias-interactive-bg-hover)}}
+      .dsh-dw-confirm-row-head{display:flex;align-items:flex-start;gap:8px;min-width:0}
+      .dsh-dw-confirm-row-main{flex:1;min-width:0}
+      .dsh-dw-confirm-phase-title{display:flex;align-items:center;flex-wrap:wrap;gap:6px;color:var(--dsw-alias-label-primary);font-size:13px;font-weight:600;line-height:20px;overflow-wrap:anywhere}
+      .dsh-dw-confirm-phase-desc{margin-top:2px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;overflow-wrap:anywhere}
+      .dsh-dw-confirm-phase-meta{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-top:7px;min-width:0}
+      .dsh-dw-confirm-chevron{display:inline-flex;flex:none;align-items:center;justify-content:center;width:22px;height:22px;border-radius:var(--dsw-radius-sm);color:var(--dsw-alias-label-tertiary);transition:transform .14s ease}
+      .dsh-dw-confirm-phase[data-expanded="true"] .dsh-dw-confirm-chevron{transform:rotate(90deg)}
+      .dsh-dw-confirm-agent{display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:1px 8px 1px 2px;border-radius:999px;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:18px}
+      .dsh-dw-confirm-agent-avatar{display:inline-flex;flex:none;align-items:center;justify-content:center;width:16px;height:16px;border-radius:5px;color:#fff}
+      .dsh-dw-confirm-agent-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .dsh-dw-confirm-code-chip{display:inline-flex;align-items:center;gap:4px;max-width:100%;padding:1px 7px;border-radius:var(--dsw-radius-sm);background:var(--dsw-specific-input-major,var(--dsw-alias-interactive-bg-hover));color:var(--dsw-alias-label-secondary);font-family:var(--dsw-font-mono);font-size:10px;line-height:17px;white-space:nowrap}
+      .dsh-dw-confirm-badge{display:inline-flex;flex:none;align-items:center;gap:3px;padding:1px 7px;border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 12%,transparent);color:var(--dsw-alias-state-business-primary);font-size:10px;line-height:17px;white-space:nowrap}
+      .dsh-dw-confirm-badge[data-tone="warn"]{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 14%,transparent);color:var(--dsw-alias-state-warn-primary)}
+      .dsh-dw-confirm-badge[data-tone="success"]{background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 13%,transparent);color:var(--dsw-alias-state-success-primary)}
+      .dsh-dw-confirm-badge[data-tone="muted"]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-tertiary)}
+      .dsh-dw-confirm-phase-detail{margin:6px 9px 10px 31px;padding:11px 12px;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-module-platform)}
+      .dsh-dw-confirm-detail-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px 18px}
+      .dsh-dw-confirm-detail-item{min-width:0}
+      .dsh-dw-confirm-detail-label{margin-bottom:3px;color:var(--dsw-alias-label-tertiary);font-size:10px;line-height:15px}
+      .dsh-dw-confirm-detail-value{color:var(--dsw-alias-label-secondary);font-size:11px;line-height:17px;overflow-wrap:anywhere}
+      .dsh-dw-confirm-detail-value[data-empty="true"]{color:var(--dsw-alias-label-tertiary)}
+      .dsh-dw-confirm-command{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-top:4px;min-width:0}
+      .dsh-dw-confirm-command-name{color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-mono);font-size:10px;line-height:16px}
+      .dsh-dw-confirm-command-args{min-width:0;overflow:hidden;color:var(--dsw-alias-label-tertiary);font-family:var(--dsw-font-mono);font-size:10px;line-height:16px;text-overflow:ellipsis;white-space:nowrap}
+      .dsh-dw-confirm-config{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+      .dsh-dw-confirm-config-item{padding:9px 10px;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-module-platform)}
+      .dsh-dw-confirm-config-label{color:var(--dsw-alias-label-tertiary);font-size:10px;line-height:15px}
+      .dsh-dw-confirm-config-value{margin-top:2px;color:var(--dsw-alias-label-primary);font-size:12px;line-height:18px;overflow-wrap:anywhere}
+      .dsh-dw-confirm-list{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none}
+      .dsh-dw-confirm-list-item{display:flex;align-items:flex-start;gap:7px;min-width:0;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:17px;overflow-wrap:anywhere}
+      .dsh-dw-confirm-list-item-icon{flex:none;margin-top:2px;color:var(--dsw-alias-label-tertiary)}
+      .dsh-dw-confirm-list-item[data-risk="true"]{color:var(--dsw-alias-label-secondary)}
+      .dsh-dw-confirm-list-item[data-risk="true"] .dsh-dw-confirm-list-item-icon{color:var(--dsw-alias-state-warn-primary)}
+      .dsh-dw-confirm-entity{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;padding:7px 9px;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-module-platform)}
+      .dsh-dw-confirm-entity-main{flex:1;min-width:0;color:var(--dsw-alias-label-secondary);font-family:var(--dsw-font-mono);font-size:11px;line-height:17px;overflow-wrap:anywhere;white-space:normal}
+      .dsh-dw-confirm-code{overflow:hidden;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-module-platform)}
+      .dsh-dw-confirm-code-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-bottom:.5px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-tertiary);font-size:10px;line-height:15px}
+      .dsh-dw-confirm-code pre{max-height:46dvh;margin:0;padding:12px;overflow:auto;color:var(--dsw-alias-label-secondary);font-family:var(--dsw-font-mono);font-size:11px;line-height:17px;white-space:pre;tab-size:2;--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}
+      .dsh-dw-confirm-empty{padding:12px;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:17px}
+      .dsh-dw-confirm-foot{flex:none;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 24px 18px;border-top:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2)}
+      .dsh-dw-confirm-foot-note{min-width:0;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px}
+      .dsh-dw-confirm-actions{display:flex;flex:none;align-items:center;gap:8px}
+      .dsh-dw-confirm-button{display:inline-flex;align-items:center;justify-content:center;gap:5px;height:32px;padding:0 14px;border:1px solid transparent;border-radius:var(--dsw-radius-md);font:inherit;font-size:12px;line-height:18px;font-weight:500;white-space:nowrap;cursor:pointer}
+      .dsh-dw-confirm-button[data-variant="primary"]{background:var(--dsw-alias-state-business-primary);color:#fff}
+      .dsh-dw-confirm-button[data-variant="secondary"]{border-color:var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-label-secondary)}
+      .dsh-dw-confirm-button[data-variant="ghost"]{background:transparent;color:var(--dsw-alias-label-tertiary)}
+      .dsh-dw-confirm-button[disabled]{opacity:.45;cursor:default}
+      @media(hover:hover){.dsh-dw-confirm-button:not([disabled]):hover{filter:brightness(1.06)}.dsh-dw-confirm-button[data-variant="secondary"]:not([disabled]):hover,.dsh-dw-confirm-button[data-variant="ghost"]:not([disabled]):hover{background:var(--dsw-alias-interactive-bg-hover);filter:none}}
+      .dsh-dw-confirm-revise{flex:none;padding:12px 24px 0;border-top:.5px solid var(--dsw-alias-border-l2)}
+      .dsh-dw-confirm-revise-label{display:block;margin-bottom:6px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;font-weight:500}
+      .dsh-dw-confirm-textarea{display:block;box-sizing:border-box;width:100%;min-height:78px;max-height:180px;padding:9px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:18px;resize:vertical}
+      .dsh-dw-confirm-textarea:focus{outline:none;border-color:var(--dsw-alias-state-business-primary)}
+      .dsh-dw-confirm-revise-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
+      .dsh-dw-confirm-error{margin-top:8px;color:var(--dsw-alias-state-error-primary);font-size:11px;line-height:16px}
+      .dsh-dw-confirm-status{margin-top:8px;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px}
+      .dsh-dw-confirm-inline{position:relative;padding:12px}
+      .dsh-dw-confirm-placeholder{min-height:120px}
+      @media(max-width:640px){.dsh-dw-confirm-layer{padding:12px}.dsh-dw-confirm-dialog{max-height:calc(100dvh - 24px)}.dsh-dw-confirm-head{padding:16px 16px 12px}.dsh-dw-confirm-title{font-size:18px;line-height:26px}.dsh-dw-confirm-impact{margin:0 16px}.dsh-dw-confirm-tabs{padding:0 16px}.dsh-dw-confirm-body{padding:14px 16px}.dsh-dw-confirm-phase-detail{margin-left:0}.dsh-dw-confirm-foot{flex-wrap:wrap;padding:12px 16px 14px}.dsh-dw-confirm-actions{width:100%;justify-content:flex-end}.dsh-dw-confirm-foot-note{order:2;width:100%}.dsh-dw-confirm-revise{padding:10px 16px 0}}
+    `
+
+    function ConfirmationStyle() {
+      return h('style', { 'data-plugin': 'dsh-dynamic-workflow-confirm' }, CONFIRM_CSS)
+    }
+
+    // -----------------------------------------------------------------------
+    // Confirmation window: a rich composer takeover for this plugin's
+    // `askConfirmation` question. The Host puts the structured card in the
+    // question's `detail` as a base64 marker; a session without this client
+    // half still sees the readable Markdown fallback.
+    // -----------------------------------------------------------------------
+    const CONFIRM_MARKER = '<!-- dwf-confirmation:v1:'
+    /** Parsed cards by detail string; one dialog can re-render many times. */
+    const confirmationCards = new Map()
+    const CONFIRM_TABS = [
+      ['plan', '执行计划'],
+      ['commands', '命令与权限'],
+      ['script', '脚本'],
+    ]
+
+    function decodeBase64Utf8(value) {
+      const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+      const clean = String(value || '').replace(/[^A-Za-z0-9+/=]/g, '')
+      let bits = 0
+      let accumulator = 0
+      let binary = ''
+      for (let index = 0; index < clean.length; index += 1) {
+        const char = clean.charAt(index)
+        if (char === '=') break
+        const six = alphabet.indexOf(char)
+        if (six < 0) continue
+        accumulator = (accumulator << 6) | six
+        bits += 6
+        if (bits >= 8) {
+          bits -= 8
+          binary += String.fromCharCode((accumulator >> bits) & 0xff)
+        }
+      }
+      if (typeof TextDecoder === 'function') {
+        const bytes = new Uint8Array(binary.length)
+        for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
+        return new TextDecoder().decode(bytes)
+      }
+      let text = ''
+      for (let index = 0; index < binary.length;) {
+        const code = binary.charCodeAt(index)
+        index += 1
+        if (code < 0x80) {
+          text += String.fromCharCode(code)
+        } else if (code < 0xe0) {
+          text += String.fromCharCode(((code & 0x1f) << 6) | (binary.charCodeAt(index) & 0x3f))
+          index += 1
+        } else if (code < 0xf0) {
+          text += String.fromCharCode(((code & 0x0f) << 12) | ((binary.charCodeAt(index) & 0x3f) << 6) | (binary.charCodeAt(index + 1) & 0x3f))
+          index += 2
+        } else {
+          const point = ((code & 0x07) << 18) | ((binary.charCodeAt(index) & 0x3f) << 12) | ((binary.charCodeAt(index + 1) & 0x3f) << 6) | (binary.charCodeAt(index + 2) & 0x3f)
+          const shifted = point - 0x10000
+          text += String.fromCharCode(0xd800 + (shifted >> 10), 0xdc00 + (shifted & 0x3ff))
+          index += 3
+        }
+      }
+      return text
+    }
+
+    /**
+     * Parse the structured card out of a question detail. Undefined means the
+     * Host's generic question flow should own the card.
+     */
+    function parseConfirmationDetail(detail) {
+      if (typeof detail !== 'string') return undefined
+      if (confirmationCards.has(detail)) return confirmationCards.get(detail)
+      const start = detail.lastIndexOf(CONFIRM_MARKER)
+      if (start < 0) return undefined
+      const from = start + CONFIRM_MARKER.length
+      const end = detail.indexOf(' -->', from)
+      if (end < 0) return undefined
+      let card
+      try {
+        const parsed = JSON.parse(decodeBase64Utf8(detail.slice(from, end)))
+        if (parsed && typeof parsed === 'object' && parsed.version === 1 && parsed.task && parsed.impact && parsed.config && parsed.actions && Array.isArray(parsed.phases) && Array.isArray(parsed.commands) && Array.isArray(parsed.artifacts) && Array.isArray(parsed.holes)) card = parsed
+      } catch {
+        card = undefined
+      }
+      if (confirmationCards.size >= 8) {
+        const oldest = confirmationCards.keys().next()
+        if (!oldest.done) confirmationCards.delete(oldest.value)
+      }
+      confirmationCards.set(detail, card)
+      return card
+    }
+
+    /** Pure chain selector: elect only our own answerable confirmation card. */
+    function selectWorkflowConfirmation(pending) {
+      if (!pending || pending.kind !== 'question' || pending.review !== undefined) return null
+      if (!Array.isArray(pending.questions) || pending.questions.length !== 1) return null
+      const question = pending.questions[0]
+      if (!question || typeof question.detail !== 'string') return null
+      return parseConfirmationDetail(question.detail) === undefined ? null : pending
+    }
+
+    function confirmationTime(iso) {
+      try {
+        const date = new Date(iso)
+        if (Number.isNaN(date.getTime())) return ''
+        return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+      } catch {
+        return ''
+      }
+    }
+
+    function sourceLabel(source) {
+      if (source === 'saved') return '已保存工作流'
+      if (source === 'path') return '脚本文件'
+      if (source === 'inline') return '内联脚本'
+      return '未知来源'
+    }
+
+    function riskLabel(risk) {
+      if (risk === 'mixed') return '混合影响'
+      if (risk === 'remote') return '远程影响'
+      if (risk === 'network') return '网络访问'
+      if (risk === 'local') return '本地影响'
+      return '只读'
+    }
+
+    function riskTone(risk) {
+      if (risk === 'mixed') return 'warn'
+      if (risk === 'remote') return 'warn'
+      if (risk === 'network') return 'business'
+      if (risk === 'local') return 'business'
+      return 'muted'
+    }
+
+    function confirmationMetaText(phase) {
+      const parts = []
+      if (phase.agents.length > 0) parts.push(phase.agents.length + ' 个子代理')
+      if (phase.commands.length > 0) parts.push(phase.commands.length + ' 类命令')
+      if (phase.artifacts.length > 0) parts.push(phase.artifacts.length + ' 个产物')
+      if (phase.holes.length > 0) parts.push(phase.holes.length + ' 个洞')
+      return parts.length > 0 ? parts.join(' · ') : '脚本逻辑阶段'
+    }
+
+    function warningGlyph(size) {
+      return h('svg', { width: size, height: size, viewBox: '0 0 16 16', 'aria-hidden': true, focusable: 'false' },
+        h('path', { d: 'M8 2.4 14 13H2L8 2.4Z', fill: 'none', stroke: 'currentColor', strokeWidth: 1.3, strokeLinejoin: 'round' }),
+        h('path', { d: 'M8 6.1v3.2', fill: 'none', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round' }),
+        h('circle', { cx: 8, cy: 11.3, r: 0.75, fill: 'currentColor' }),
+      )
+    }
+
+    function fileGlyph(size) {
+      return h('svg', { width: size, height: size, viewBox: '0 0 16 16', 'aria-hidden': true, focusable: 'false' },
+        h('path', { d: 'M4 2.5h5l3 3V13.5H4Z', fill: 'none', stroke: 'currentColor', strokeWidth: 1.2, strokeLinejoin: 'round' }),
+        h('path', { d: 'M9 2.5v3.2h3', fill: 'none', stroke: 'currentColor', strokeWidth: 1.2, strokeLinejoin: 'round' }),
+      )
+    }
+
+    function terminalGlyph(size) {
+      return h('svg', { width: size, height: size, viewBox: '0 0 16 16', 'aria-hidden': true, focusable: 'false' },
+        h('rect', { x: 2.2, y: 3.2, width: 11.6, height: 9.6, rx: 1.6, fill: 'none', stroke: 'currentColor', strokeWidth: 1.2 }),
+        h('path', { d: 'm5 6 2 2-2 2M8.8 10h2.4', fill: 'none', stroke: 'currentColor', strokeWidth: 1.2, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+      )
+    }
+
+    function copyGlyph(size) {
+      return h('svg', { width: size, height: size, viewBox: '0 0 16 16', 'aria-hidden': true, focusable: 'false' },
+        h('rect', { x: 5.5, y: 5.5, width: 8, height: 8, rx: 1.2, fill: 'none', stroke: 'currentColor', strokeWidth: 1.2 }),
+        h('path', { d: 'M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2', fill: 'none', stroke: 'currentColor', strokeWidth: 1.2 }),
+      )
+    }
+
+    function ConfirmationAvatar({ name }) {
+      return h('span', {
+        className: 'dsh-dw-confirm-agent-avatar',
+        style: { background: agentColor(name) },
+        'aria-hidden': true,
+      }, robotGlyph(11))
+    }
+
+    function ConfirmationAgentChip({ name }) {
+      return h('span', { className: 'dsh-dw-confirm-agent', title: '负责子代理：' + name },
+        h(ConfirmationAvatar, { name }),
+        h('span', { className: 'dsh-dw-confirm-agent-name' }, name),
+      )
+    }
+
+    function ConfirmationCommandChip({ name }) {
+      return h('span', { className: 'dsh-dw-confirm-code-chip', title: 'world.run 命令：' + name },
+        terminalGlyph(10),
+        name,
+      )
+    }
+
+    function ConfirmationArtifactChip({ artifact }) {
+      return h('span', {
+        className: 'dsh-dw-confirm-code-chip',
+        title: '预期产物：' + artifact.id + '（' + artifact.kind + (artifact.primary ? '，primary' : '') + '）',
+      },
+        fileGlyph(10),
+        artifact.id,
+      )
+    }
+
+    function ConfirmationRiskBadge({ risk }) {
+      return h('span', { className: 'dsh-dw-confirm-badge', 'data-tone': riskTone(risk) }, riskLabel(risk))
+    }
+
+    function ConfirmationPhaseDetail({ phase }) {
+      const commandRows = phase.commands.length > 0
+        ? phase.commands.map((command, index) => h('div', { key: 'command-' + index, className: 'dsh-dw-confirm-command' },
+            h('span', { className: 'dsh-dw-confirm-command-name' }, command.name),
+            command.samples.map((sample, sampleIndex) => h('span', { key: 'sample-' + sampleIndex, className: 'dsh-dw-confirm-command-args' },
+              [ ...sample.args, ...(sample.dynamicArgs ? ['…'] : []) ].join(' ') || '（无参数）',
+            )),
+            h(ConfirmationRiskBadge, { risk: command.mixed ? 'mixed' : command.risk }),
+          ))
+        : h('span', { className: 'dsh-dw-confirm-detail-value', 'data-empty': 'true' }, '无 world.run 命令')
+
+      const artifactRows = phase.artifacts.length > 0
+        ? h('div', { className: 'dsh-dw-confirm-entity-list' }, phase.artifacts.map((artifact, index) => h('div', { key: 'artifact-' + index, className: 'dsh-dw-confirm-entity' },
+            h('span', { className: 'dsh-dw-confirm-entity-main' }, artifact.id),
+            h('span', { className: 'dsh-dw-confirm-badge', 'data-tone': artifact.primary ? 'success' : 'muted' }, artifact.kind + (artifact.primary ? ' · primary' : '')),
+          )))
+        : h('span', { className: 'dsh-dw-confirm-detail-value', 'data-empty': 'true' }, '无')
+
+      const prereq = phase.dependsOn.length > 0
+        ? phase.dependsOn.join('、') + (phase.loopBack ? '（循环回边）' : '')
+        : '无数据流依赖（执行顺序由脚本控制）'
+
+      return h('div', { className: 'dsh-dw-confirm-phase-detail' },
+        h('div', { className: 'dsh-dw-confirm-detail-grid' },
+          h('div', { className: 'dsh-dw-confirm-detail-item' },
+            h('div', { className: 'dsh-dw-confirm-detail-label' }, '阶段说明'),
+            h('div', { className: 'dsh-dw-confirm-detail-value', 'data-empty': phase.description ? 'false' : 'true' },
+              phase.description || '本阶段未写说明；可依据子代理、命令与产物判断。'),
+          ),
+          h('div', { className: 'dsh-dw-confirm-detail-item' },
+            h('div', { className: 'dsh-dw-confirm-detail-label' }, '负责子代理'),
+            phase.agents.length > 0
+              ? h('div', { className: 'dsh-dw-confirm-chips' }, phase.agents.map((name) => h(ConfirmationAgentChip, { key: name, name })))
+              : h('div', { className: 'dsh-dw-confirm-detail-value', 'data-empty': 'true' }, '本阶段没有声明子代理'),
+          ),
+          h('div', { className: 'dsh-dw-confirm-detail-item' },
+            h('div', { className: 'dsh-dw-confirm-detail-label' }, '主要前置阶段'),
+            h('div', { className: 'dsh-dw-confirm-detail-value' }, prereq),
+          ),
+          h('div', { className: 'dsh-dw-confirm-detail-item' },
+            h('div', { className: 'dsh-dw-confirm-detail-label' }, '命令'),
+            commandRows,
+          ),
+          h('div', { className: 'dsh-dw-confirm-detail-item' },
+            h('div', { className: 'dsh-dw-confirm-detail-label' }, '预期产物'),
+            artifactRows,
+          ),
+          phase.holes.length > 0 ? h('div', { className: 'dsh-dw-confirm-detail-item' },
+            h('div', { className: 'dsh-dw-confirm-detail-label' }, '待补写的洞'),
+            h('div', { className: 'dsh-dw-confirm-chips' }, phase.holes.map((hole, index) => h('span', {
+              key: 'hole-' + index,
+              className: 'dsh-dw-confirm-badge',
+              'data-tone': hole.filled ? 'success' : 'warn',
+            }, hole.name + '：' + hole.type + (hole.filled ? '（已填）' : '')))),
+          ) : null,
+        ),
+      )
+    }
+
+    function ConfirmationPhaseRow({ phase, last, expanded, onToggle }) {
+      const rowRef = React.useRef ? React.useRef(null) : { current: null }
+      React.useEffect(() => {
+        if (!expanded || !rowRef.current || typeof rowRef.current.scrollIntoView !== 'function') return
+        rowRef.current.scrollIntoView({ block: 'nearest' })
+      }, [expanded])
+      const meta = []
+      for (const name of phase.agents) meta.push(h(ConfirmationAgentChip, { key: 'agent-' + name, name }))
+      if (phase.parallel) meta.push(h('span', { key: 'parallel', className: 'dsh-dw-confirm-badge' }, '并行'))
+      if (phase.loop) meta.push(h('span', { key: 'loop', className: 'dsh-dw-confirm-badge', 'data-tone': 'warn' }, '循环'))
+      for (const command of phase.commands) meta.push(h(ConfirmationCommandChip, { key: 'cmd-' + command.name, name: command.name }))
+      for (const artifact of phase.artifacts) meta.push(h(ConfirmationArtifactChip, { key: 'artifact-' + artifact.id, artifact }))
+      if (phase.holes.length > 0) meta.push(h('span', { key: 'holes', className: 'dsh-dw-confirm-badge', 'data-tone': 'warn' }, phase.holes.length + ' 个洞'))
+
+      return h('div', { ref: rowRef, className: 'dsh-dw-confirm-phase', 'data-expanded': expanded, role: 'listitem' },
+        h('div', { className: 'dsh-dw-confirm-rail' },
+          h('span', { className: 'dsh-dw-confirm-number', 'aria-hidden': true }, String(phase.index)),
+          last ? null : h('span', { className: 'dsh-dw-confirm-connector', 'aria-hidden': true }),
+        ),
+        h('div', { className: 'dsh-dw-confirm-phase-cell' },
+          h('button', {
+            type: 'button',
+            className: 'dsh-dw-confirm-row',
+            'aria-expanded': expanded,
+            'aria-label': (expanded ? '收起阶段：' : '展开阶段：') + phase.name,
+            onClick: onToggle,
+          },
+            h('div', { className: 'dsh-dw-confirm-row-head' },
+              h('div', { className: 'dsh-dw-confirm-row-main' },
+                h('div', { className: 'dsh-dw-confirm-phase-title' }, phase.name),
+                h('div', { className: 'dsh-dw-confirm-phase-desc' }, phase.description || confirmationMetaText(phase)),
+                meta.length > 0 ? h('div', { className: 'dsh-dw-confirm-phase-meta' }, meta) : null,
+              ),
+              h('span', { className: 'dsh-dw-confirm-chevron', 'aria-hidden': true }, chevronGlyph(14)),
+            ),
+          ),
+          expanded ? h(ConfirmationPhaseDetail, { phase }) : null,
+        ),
+      )
+    }
+
+    function ConfirmationPlan({ card, expanded, onExpandedChange }) {
+      const allExpanded = card.phases.length > 0 && card.phases.every((phase) => expanded[phase.index] === true)
+      const toggleAll = () => {
+        const next = {}
+        if (!allExpanded) for (const phase of card.phases) next[phase.index] = true
+        onExpandedChange(next)
+      }
+      const toggleOne = (index) => {
+        onExpandedChange((current) => {
+          const next = Object.assign({}, current)
+          if (next[index]) delete next[index]
+          else next[index] = true
+          return next
+        })
+      }
+      return h('section', { className: 'dsh-dw-confirm-section', 'aria-label': '阶段编排' },
+        h('div', { className: 'dsh-dw-confirm-section-head' },
+          h('span', { className: 'dsh-dw-confirm-section-title' },
+            '阶段编排',
+            h('span', { className: 'dsh-dw-confirm-count' }, card.phases.length + ' 个阶段'),
+          ),
+          card.phases.length > 0
+            ? h('button', { type: 'button', className: 'dsh-dw-confirm-link', onClick: toggleAll }, allExpanded ? '全部收起' : '全部展开')
+            : null,
+        ),
+        card.phases.length === 0
+          ? h('div', { className: 'dsh-dw-confirm-empty' }, '脚本没有 phase 标记；运行会按脚本顺序执行，无法生成阶段编排。')
+          : h('div', { className: 'dsh-dw-confirm-plan', role: 'list' }, card.phases.map((phase) => h(ConfirmationPhaseRow, {
+              key: phase.index,
+              phase,
+              last: phase.index === card.phases.length,
+              expanded: expanded[phase.index] === true,
+              onToggle: () => toggleOne(phase.index),
+            }))));
+    }
+
+    function ConfirmationCommands({ card }) {
+      const config = [
+        ['并发上限', String(card.config.maxConcurrency) + ' 个并发'],
+        ['子代理模型', card.config.subagentModel || '继承会话模型'],
+        ['确认有效期', confirmationTime(card.task.expiresAt) || card.task.expiresAt],
+        ['来源', sourceLabel(card.task.source)],
+      ]
+      if (card.config.models.length > 0) config.push(['声明模型', card.config.models.join('、')])
+
+      const commandRows = card.commands.length > 0
+        ? card.commands.map((command) => {
+            const phases = card.phases.filter((phase) => phase.commands.some((entry) => entry.name === command.name)).map((phase) => phase.name)
+            const argsSamples = command.samples
+              .map((sample) => [ ...sample.args, ...(sample.dynamicArgs ? ['…'] : []) ].join(' '))
+              .filter((text) => text !== '')
+            const fullCommand = command.name + (argsSamples.length > 0 ? ' ' + argsSamples.join(' · ') : '')
+            return h('div', { key: command.name, className: 'dsh-dw-confirm-entity' },
+              h('span', { className: 'dsh-dw-confirm-entity-main', title: fullCommand + '\n' + command.effects.join('；') },
+                fullCommand,
+              ),
+              h('span', { className: 'dsh-dw-confirm-badge', 'data-tone': riskTone(command.mixed ? 'mixed' : command.risk) }, riskLabel(command.mixed ? 'mixed' : command.risk)),
+              phases.length > 0 ? h('span', { className: 'dsh-dw-confirm-badge', 'data-tone': 'muted' }, phases.join('、')) : null,
+            )
+          })
+        : h('div', { className: 'dsh-dw-confirm-empty' }, '本次运行没有 world.run 命令；不会在机器上执行外部命令。')
+
+      const artifacts = card.artifacts.length > 0
+        ? card.artifacts.map((artifact) => h('div', { key: artifact.id + artifact.kind, className: 'dsh-dw-confirm-entity' },
+            h('span', { className: 'dsh-dw-confirm-entity-main' }, artifact.id),
+            h('span', { className: 'dsh-dw-confirm-badge', 'data-tone': artifact.primary ? 'success' : 'muted' }, artifact.kind + (artifact.primary ? ' · primary' : '')),
+            artifact.phase ? h('span', { className: 'dsh-dw-confirm-badge', 'data-tone': 'muted' }, artifact.phase) : null,
+          ))
+        : h('div', { className: 'dsh-dw-confirm-empty' }, '脚本没有声明 artifact。')
+
+      const holes = card.holes.length > 0
+        ? card.holes.map((hole) => h('div', { key: hole.name, className: 'dsh-dw-confirm-entity' },
+            h('span', { className: 'dsh-dw-confirm-entity-main' }, hole.name + '：' + hole.type),
+            h('span', { className: 'dsh-dw-confirm-badge', 'data-tone': hole.filled ? 'success' : 'warn' }, hole.filled ? '已填' : '等待补写'),
+            hole.phase ? h('span', { className: 'dsh-dw-confirm-badge', 'data-tone': 'muted' }, hole.phase) : null,
+          ))
+        : null
+
+      return h(React.Fragment, null,
+        h('section', { className: 'dsh-dw-confirm-section' },
+          h('div', { className: 'dsh-dw-confirm-section-head' }, h('span', { className: 'dsh-dw-confirm-section-title' }, '运行配置')),
+          h('div', { className: 'dsh-dw-confirm-config' }, config.map(([label, value]) => h('div', { key: label, className: 'dsh-dw-confirm-config-item' },
+            h('div', { className: 'dsh-dw-confirm-config-label' }, label),
+            h('div', { className: 'dsh-dw-confirm-config-value' }, value),
+          ))),
+        ),
+        h('section', { className: 'dsh-dw-confirm-section' },
+          h('div', { className: 'dsh-dw-confirm-section-head' },
+            h('span', { className: 'dsh-dw-confirm-section-title' }, '执行影响'),
+            h('span', { className: 'dsh-dw-confirm-count' }, card.impact.summary),
+          ),
+          h('div', { className: 'dsh-dw-confirm-chips' }, card.impact.changes.map((chip, index) => h('span', {
+            key: 'change-' + index,
+            className: 'dsh-dw-confirm-chip',
+            'data-tone': chip.tone,
+          }, chip.label))),
+          h('div', { className: 'dsh-dw-confirm-chips' }, card.impact.permissions.map((permission, index) => h('span', {
+            key: 'permission-' + index,
+            className: 'dsh-dw-confirm-chip',
+            title: permission.detail || '',
+          }, '权限：' + permission.label))),
+        ),
+        h('section', { className: 'dsh-dw-confirm-section' },
+          h('div', { className: 'dsh-dw-confirm-section-head' },
+            h('span', { className: 'dsh-dw-confirm-section-title' }, '风险'),
+            h('span', { className: 'dsh-dw-confirm-count' }, card.impact.risks.length + ' 条'),
+          ),
+          h('ul', { className: 'dsh-dw-confirm-list' }, card.impact.risks.map((risk, index) => h('li', {
+            key: 'risk-' + index,
+            className: 'dsh-dw-confirm-list-item',
+            'data-risk': 'true',
+          }, h('span', { className: 'dsh-dw-confirm-list-item-icon' }, warningGlyph(12)), h('span', null, risk)))),
+        ),
+        h('section', { className: 'dsh-dw-confirm-section' },
+          h('div', { className: 'dsh-dw-confirm-section-head' },
+            h('span', { className: 'dsh-dw-confirm-section-title' }, '命令白名单'),
+            h('span', { className: 'dsh-dw-confirm-count' }, card.commands.length + ' 类'),
+          ),
+          h('div', { className: 'dsh-dw-confirm-list' }, commandRows),
+        ),
+        h('section', { className: 'dsh-dw-confirm-section' },
+          h('div', { className: 'dsh-dw-confirm-section-head' },
+            h('span', { className: 'dsh-dw-confirm-section-title' }, '预期产物'),
+            h('span', { className: 'dsh-dw-confirm-count' }, card.artifacts.length + ' 个'),
+          ),
+          h('div', { className: 'dsh-dw-confirm-list' }, artifacts),
+        ),
+        holes !== null ? h('section', { className: 'dsh-dw-confirm-section' },
+          h('div', { className: 'dsh-dw-confirm-section-head' },
+            h('span', { className: 'dsh-dw-confirm-section-title' }, '待补写的洞'),
+            h('span', { className: 'dsh-dw-confirm-count' }, card.holes.length + ' 个'),
+          ),
+          h('div', { className: 'dsh-dw-confirm-list' }, holes),
+        ) : null,
+      )
+    }
+
+    function ConfirmationScript({ card }) {
+      const [copied, setCopied] = React.useState(false)
+      const copy = () => {
+        try {
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            navigator.clipboard.writeText(card.script).then(() => setCopied(true)).catch(() => setCopied(false))
+          }
+        } catch {
+          setCopied(false)
+        }
+      }
+      return h('section', { className: 'dsh-dw-confirm-section' },
+        h('div', { className: 'dsh-dw-confirm-section-head' },
+          h('span', { className: 'dsh-dw-confirm-section-title' }, '脚本全文'),
+          h('button', { type: 'button', className: 'dsh-dw-confirm-link', onClick: copy }, copied ? '已复制' : '复制脚本'),
+        ),
+        h('div', { className: 'dsh-dw-confirm-code' },
+          h('div', { className: 'dsh-dw-confirm-code-head' },
+            h('span', null, 'TypeScript · ' + card.scriptLines + ' 行 · ' + card.task.draftPath),
+            h('span', null, '只读'),
+          ),
+          h('pre', { tabIndex: 0, 'aria-label': '工作流脚本全文' }, card.script),
+        ),
+      )
+    }
+
+    function ConfirmationDialog(props) {
+      const matched = props && props.matched
+      const question = matched && Array.isArray(matched.questions) ? matched.questions[0] : undefined
+      const card = question ? parseConfirmationDetail(question.detail) : undefined
+
+      const [activeTab, setActiveTab] = React.useState('plan')
+      const [expandedPhases, setExpandedPhases] = React.useState({})
+      const [revising, setRevising] = React.useState(false)
+      const [feedback, setFeedback] = React.useState('')
+      const [submitting, setSubmitting] = React.useState(false)
+      const [submitted, setSubmitted] = React.useState(false)
+      const [error, setError] = React.useState('')
+      const dialogRef = React.useRef ? React.useRef(null) : { current: null }
+
+      React.useEffect(() => {
+        setRevising(false)
+        setFeedback('')
+        setSubmitting(false)
+        setSubmitted(false)
+        setError('')
+        setActiveTab('plan')
+        setExpandedPhases({})
+      }, [matched && matched.key])
+
+      React.useEffect(() => {
+        const dialog = dialogRef.current
+        if (dialog && typeof dialog.focus === 'function') dialog.focus()
+        if (typeof document === 'undefined' || !document.body) return undefined
+        const previous = document.body.style.overflow
+        document.body.style.overflow = 'hidden'
+        return () => { document.body.style.overflow = previous }
+      }, [])
+
+      if (!card || !question || !matched) return null
+
+      const actions = card.actions || {}
+
+      const send = async (selected, custom) => {
+        if (typeof matched.answer !== 'function') {
+          setError('当前客户端无法提交这张确认卡；请在对话中回复主 agent。')
+          return
+        }
+        setSubmitting(true)
+        setError('')
+        const answer = { id: question.id, selected: selected || [] }
+        if (custom !== undefined && custom !== '') answer.custom = custom
+        try {
+          await matched.answer({ answers: [answer] })
+          setSubmitted(true)
+        } catch (reason) {
+          setError(reason && reason.message ? String(reason.message) : '提交失败，请重试。')
+        } finally {
+          setSubmitting(false)
+        }
+      }
+
+      const startRevise = () => {
+        setRevising(true)
+        if (typeof matched.engage === 'function') matched.engage()
+      }
+
+      const submitRevise = () => {
+        const text = feedback.trim()
+        if (text === '') void send([actions.revise])
+        else void send([], text)
+      }
+
+      const onDialogKeyDown = (event) => {
+        if (event.key === 'Escape') {
+          if (revising) {
+            event.preventDefault()
+            setRevising(false)
+          }
+          return
+        }
+        if (event.key !== 'Tab' || !dialogRef.current || typeof document === 'undefined') return
+        const focusable = dialogRef.current.querySelectorAll('button:not([disabled]),textarea:not([disabled]),input:not([disabled]),[href],[tabindex]:not([tabindex="-1"])')
+        if (focusable.length === 0) return
+        const first = focusable[0]
+        const last = focusable[focusable.length - 1]
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault()
+          last.focus()
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault()
+          first.focus()
+        }
+      }
+
+      const expires = confirmationTime(card.task.expiresAt)
+      const meta = [['阶段', card.task.phaseCount]]
+      if (card.task.agentCount > 0) meta.push(['子代理', card.task.agentCount])
+      if (card.task.commandCount > 0) meta.push(['命令', card.task.commandCount])
+      if (card.task.artifactCount > 0) meta.push(['产物', card.task.artifactCount])
+      if (card.task.modelCount > 0) meta.push(['模型', card.task.modelCount])
+      if (card.task.holeCount > 0) meta.push(['洞', card.task.holeCount])
+      if (expires !== '') meta.push(['有效至', expires])
+
+      const head = h('div', { className: 'dsh-dw-confirm-head' },
+        h('div', { className: 'dsh-dw-confirm-eyebrow' },
+          h('span', { className: 'dsh-dw-confirm-eyebrow-dot', 'aria-hidden': true }),
+          '动态工作流 · 待确认',
+        ),
+        h('h2', { id: 'dsh-dw-confirm-title', className: 'dsh-dw-confirm-title' }, card.task.name),
+        h('p', { className: 'dsh-dw-confirm-purpose', 'data-empty': card.task.purpose ? 'false' : 'true' },
+          card.task.purpose || '作者未填写运行目的；请通过阶段、命令与脚本判断。'),
+        h('div', { className: 'dsh-dw-confirm-meta' },
+          meta.map(([label, value]) => h('span', { key: label, className: 'dsh-dw-confirm-meta-item' }, label + ' ' + value)),
+          h('span', { className: 'dsh-dw-confirm-meta-item' }, sourceLabel(card.task.source)),
+        ),
+        h('div', { className: 'dsh-dw-confirm-draft', title: card.task.draftPath },
+          fileGlyph(11),
+          card.task.draftPath,
+        ),
+      )
+
+      const impact = h('section', {
+        className: 'dsh-dw-confirm-impact',
+        'data-level': card.impact.level,
+        'aria-label': '执行影响与权限',
+      },
+        h('div', { className: 'dsh-dw-confirm-impact-head' },
+          h('span', { className: 'dsh-dw-confirm-impact-icon', 'aria-hidden': true }, warningGlyph(17)),
+          h('div', { className: 'dsh-dw-confirm-impact-title' }, card.impact.summary),
+        ),
+        (() => {
+          // Keep the banner balanced: remote/model/artifact impacts first, then
+          // the remaining local ones, with a shortcut to the full list.
+          const prioritized = []
+          for (const tone of ['remote', 'model', 'artifact']) {
+            for (const chip of card.impact.changes) if (chip.tone === tone) prioritized.push(chip)
+          }
+          const rest = card.impact.changes.filter((chip) => prioritized.indexOf(chip) === -1)
+          const shown = prioritized.concat(rest).slice(0, 8)
+          const hidden = card.impact.changes.length - shown.length
+          return h('div', { className: 'dsh-dw-confirm-chips' },
+            shown.map((chip, index) => h('span', {
+              key: 'impact-' + index,
+              className: 'dsh-dw-confirm-chip',
+              'data-tone': chip.tone,
+              title: chip.detail || '',
+            }, chip.label)),
+            hidden > 0 ? h('button', {
+              type: 'button',
+              className: 'dsh-dw-confirm-chip dsh-dw-confirm-chip-action',
+              onClick: () => setActiveTab('commands'),
+            }, '还有 ' + hidden + ' 项 · 查看详情') : null,
+          )
+        })(),
+        h('div', { className: 'dsh-dw-confirm-impact-note' },
+          '影响根据脚本静态推断；命令参数中的运行时值要在运行时才确定。批准后运行在后台开始，完成会自动通知，运行中不再逐条询问。'),
+      )
+
+      const tabs = h('div', { className: 'dsh-dw-confirm-tabs', role: 'tablist', 'aria-label': '确认详情' },
+        CONFIRM_TABS.map(([key, label]) => h('button', {
+          key,
+          type: 'button',
+          role: 'tab',
+          id: 'dsh-dw-confirm-tab-' + key,
+          'aria-selected': activeTab === key,
+          'aria-controls': 'dsh-dw-confirm-panel-' + key,
+          'data-active': activeTab === key,
+          className: 'dsh-dw-confirm-tab',
+          onClick: () => setActiveTab(key),
+        }, label)),
+      )
+
+      const body = h('div', {
+        className: 'dsh-dw-confirm-body',
+        role: 'tabpanel',
+        id: 'dsh-dw-confirm-panel-' + activeTab,
+        'aria-labelledby': 'dsh-dw-confirm-tab-' + activeTab,
+      }, activeTab === 'commands'
+        ? h(ConfirmationCommands, { card })
+        : activeTab === 'script'
+          ? h(ConfirmationScript, { card })
+          : h(ConfirmationPlan, { card, expanded: expandedPhases, onExpandedChange: setExpandedPhases }))
+
+      const revise = revising ? h('div', { className: 'dsh-dw-confirm-revise' },
+        h('label', { className: 'dsh-dw-confirm-revise-label', htmlFor: 'dsh-dw-confirm-feedback' }, actions.revise || '请求修改'),
+        h('textarea', {
+          id: 'dsh-dw-confirm-feedback',
+          className: 'dsh-dw-confirm-textarea',
+          value: feedback,
+          placeholder: '说明要改什么：阶段拆分、命令、子代理、产物或脚本逻辑…',
+          disabled: submitting || submitted,
+          onFocus: () => { if (typeof matched.engage === 'function') matched.engage() },
+          onChange: (event) => {
+            setFeedback(event.target.value)
+          },
+        }),
+        h('div', { className: 'dsh-dw-confirm-revise-actions' },
+          h('button', { type: 'button', className: 'dsh-dw-confirm-button', 'data-variant': 'ghost', disabled: submitting || submitted, onClick: () => setRevising(false) }, '返回'),
+          h('button', { type: 'button', className: 'dsh-dw-confirm-button', 'data-variant': 'primary', disabled: submitting || submitted, onClick: submitRevise },
+            submitting ? '提交中…' : '提交修改意见'),
+        ),
+        h('div', { className: 'dsh-dw-confirm-status' }, '提交修改意见不会启动运行；反馈会回到主 agent，脚本改完后再弹出确认。'),
+      ) : null
+
+      const footer = h('div', { className: 'dsh-dw-confirm-foot' },
+        h('div', { className: 'dsh-dw-confirm-foot-note' },
+          submitted
+            ? '已提交，等待宿主处理…'
+            : revising
+              ? '当前未运行任何东西；填写修改意见或返回。'
+              : '待确认 · 批准后后台运行，完成会自动通知。'),
+        submitted || revising
+          ? null
+          : h('div', { className: 'dsh-dw-confirm-actions' },
+              h('button', { type: 'button', className: 'dsh-dw-confirm-button', 'data-variant': 'ghost', disabled: submitting, onClick: () => void send([actions.cancel]) }, actions.cancel || '取消'),
+              h('button', { type: 'button', className: 'dsh-dw-confirm-button', 'data-variant': 'secondary', disabled: submitting, onClick: startRevise }, actions.revise || '请求修改'),
+              h('button', { type: 'button', className: 'dsh-dw-confirm-button', 'data-variant': 'primary', disabled: submitting, onClick: () => void send([actions.approve]) },
+                submitting ? '处理中…' : (actions.approve || '批准运行')),
+            ),
+      )
+
+      const dialog = h('div', {
+        ref: dialogRef,
+        className: 'dsh-dw-confirm-dialog',
+        role: 'dialog',
+        'aria-modal': 'true',
+        'aria-labelledby': 'dsh-dw-confirm-title',
+        tabIndex: -1,
+        onKeyDown: onDialogKeyDown,
+      },
+        head,
+        impact,
+        tabs,
+        body,
+        revise,
+        error !== '' ? h('div', { className: 'dsh-dw-confirm-error', role: 'alert' }, error) : null,
+        submitted ? h('div', { className: 'dsh-dw-confirm-status', role: 'status' }, '已提交，等待宿主处理…') : null,
+        footer,
+      )
+
+      const layer = h('div', { className: 'dsh-dw-confirm-layer' },
+        h('div', { className: 'dsh-dw-confirm-mask', 'aria-hidden': true }),
+        dialog,
+      )
+
+      const content = h(React.Fragment, null, ConfirmationStyle(), layer)
+      if (createPortal && typeof document !== 'undefined' && document.body) {
+        return h(React.Fragment, null,
+          createPortal(content, document.body),
+          h('div', { className: 'dsh-dw-confirm-placeholder', 'aria-hidden': true }),
+        )
+      }
+      return h('div', { className: 'dsh-dw-confirm-inline' }, content)
+    }
+
+    /**
      * Native dialog seat: measured placement above the pill and left-aligned
      * with it (the CSS anchor is only the pre-measure fallback), outside-pointer
      * /click and Escape dismissal, mirroring the Web UI's stat dialog and job
@@ -1625,6 +2464,22 @@ window.__ModuleLoader__.load({
           key: ROW_KEY,
         }, SettingsPanel))
 
+        // Rich confirmation window: the chain is priority-ordered lowest first,
+        // so -100 is elected before the generic question composer. The selector
+        // declines every question without this plugin's marker, which keeps the
+        // native card in charge of all other questions.
+        try {
+          ctx.slots.inject('conversation.composer', () => ctx.slots.register({
+            name: 'conversation.composer',
+            priority: -100,
+            select: selectWorkflowConfirmation,
+            registrant: 'dsh-dynamic-workflow',
+          }, ConfirmationDialog))
+          console.info('[dynamic-workflow] confirmation composer registered')
+        } catch (error) {
+          console.error('[dynamic-workflow] confirmation composer registration failed', error)
+        }
+
         // The run panel rides the client jobs service; a profile without it
         // keeps the settings panel and loses only the strip.
         // The client jobs service is only visible through a declared injection;
@@ -1756,6 +2611,9 @@ window.__ModuleLoader__.load({
       __derivePlan: derivePlan,
       __presetData: presetData,
       __parseArtifactLine: parseArtifactLine,
+      __parseConfirmationDetail: parseConfirmationDetail,
+      __selectWorkflowConfirmation: selectWorkflowConfirmation,
+      __ConfirmationDialog: ConfirmationDialog,
       apply(ctx) {
         console.info('[dynamic-workflow] apply start')
         try {

@@ -97,6 +97,10 @@ export class WorkflowService {
             manifest: compiled.manifest,
             expiresAt: new Date(confirmedAt.getTime() + CONFIRMATION_TTL_MS).toISOString(),
         };
+        if (input.purpose !== undefined && input.purpose.trim() !== '')
+            payload.purpose = input.purpose.trim();
+        if (input.source !== undefined)
+            payload.source = input.source;
         if (input.maxConcurrency !== undefined)
             payload.maxConcurrency = input.maxConcurrency;
         if (input.subagentModel !== undefined)
@@ -931,13 +935,28 @@ export function spliceHoleSource(source, holeName, body) {
 }
 function mergeManifest(base, next) {
     const phases = [...base.phases];
-    for (const phase of next.phases)
-        if (!phases.some((p) => p.name === phase.name))
+    for (const phase of next.phases) {
+        const found = phases.find((p) => p.name === phase.name);
+        if (found === undefined) {
             phases.push(phase);
+            continue;
+        }
+        if (phase.description !== undefined)
+            found.description = phase.description;
+        if (phase.parallel === true)
+            found.parallel = true;
+        if (phase.agents !== undefined && phase.agents.length > 0)
+            found.agents = phase.agents;
+    }
     const commands = [...base.commands];
     for (const command of next.commands)
         if (!commands.includes(command))
             commands.push(command);
+    const commandSites = [...base.commandSites];
+    for (const site of next.commandSites) {
+        if (!commandSites.some((existing) => existing.line === site.line && existing.cmd === site.cmd && existing.phase === site.phase))
+            commandSites.push(site);
+    }
     const holes = [...base.holes];
     for (const hole of next.holes)
         if (!holes.some((h) => h.name === hole.name))
@@ -946,11 +965,18 @@ function mergeManifest(base, next) {
     for (const artifact of next.artifacts)
         if (!artifacts.some((a) => a.id === artifact.id))
             artifacts.push(artifact);
+    const artifactSites = [...base.artifactSites];
+    for (const site of next.artifactSites) {
+        if (!artifactSites.some((existing) => existing.line === site.line && existing.id === site.id && existing.phase === site.phase))
+            artifactSites.push(site);
+    }
     return {
         phases,
         edges: next.edges.length > 0 ? next.edges : base.edges,
         commands,
+        commandSites,
         artifacts,
+        artifactSites,
         holes,
         agents: next.agents.length > 0 ? next.agents : base.agents,
         models: next.models.length > 0 ? next.models : base.models,
