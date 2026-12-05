@@ -782,7 +782,7 @@
       "stage": "m2",
       "title": "结构化确认窗与请求修改回流",
       "summary": "把确认弹窗从长文本改为五层结构：任务概览、执行影响与权限、执行计划、执行详情、取消/请求修改/批准运行。",
-      "detail": "Host 新增 engine/confirmation.ts，结构化卡片与可读 Markdown 同源；create_workflow 支持 purpose，phase(name, description?) 支持阶段说明；analyzer 记录阶段说明/并行提示/命令与产物站点/洞所属阶段；确认问题三选项，请求修改不创建 run 并回传意见。Client 在 conversation.composer chain 以 priority -100 抢占带 dwf-confirmation 标记的问题，其余问题交还原生 composer；富 UI 缺失时退回 Markdown 与问题卡片。npm test 72/72、typecheck 通过；真实 client.js + 假 carrier 的 Chromium 暗色预览已核对首屏/展开/命令页签/脚本页签/请求修改态；真实 DSH 会话的 composer 抢占待重启 App 后复验。",
+      "detail": "Host 新增 engine/confirmation.ts，结构化卡片与可读 Markdown 同源；create_workflow 支持 purpose，phase(name, description?) 支持阶段说明；analyzer 记录阶段说明/并行提示/命令与产物站点/洞所属阶段；确认问题三选项，请求修改不创建 run 并回传意见。Client 在 conversation.composer chain 以 priority -100 抢占带隐藏 dwfconfirmation link-reference 标记的问题，其余问题交还原生 composer；富 UI 缺失时退回 Markdown 与问题卡片。npm test 73/73、typecheck 通过；真实 client.js + 假 carrier 的 Chromium 暗色预览已核对首屏/展开/命令页签/脚本页签/请求修改态；真实 DSH 会话的 composer 抢占待重启 App 后复验。",
       "status": "done",
       "basis": "documented",
       "human": {

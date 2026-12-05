@@ -570,6 +570,8 @@ function confirmationFixture() {
 test('confirmation composer parses only its own structured question', () => {
   const contribution = loadClient()
   const { detail } = confirmationFixture()
+  assert.match(detail, /\[dwfconfirmation\]: dwf-confirmation:v1:/)
+  assert.ok(!detail.includes('<!-- dwf-confirmation'))
   const pending = {
     kind: 'question',
     key: 'question:session-1:call-1',
@@ -582,6 +584,12 @@ test('confirmation composer parses only its own structured question', () => {
   assert.equal(parsed.phases[0].parallel, true)
   assert.equal(parsed.phases[1].dependsOn[0], '并行审查')
 
+  const legacyDetail = `${'## 旧版确认'}\n\n<!-- dwf-confirmation:v1:${Buffer.from(JSON.stringify(contribution.module.__parseConfirmationDetail(detail)), 'utf8').toString('base64')} -->`
+  assert.equal(contribution.module.__selectWorkflowConfirmation({
+    ...pending,
+    questions: [{ id: 'confirm-workflow', header: '动态工作流确认', detail: legacyDetail }],
+  }).kind, 'question')
+
   assert.equal(contribution.module.__selectWorkflowConfirmation({ ...pending, review: [] }), null)
   assert.equal(contribution.module.__selectWorkflowConfirmation({
     ...pending,
@@ -593,6 +601,8 @@ test('confirmation composer parses only its own structured question', () => {
 test('confirmation dialog renders the structured plan and its actions', () => {
   const contribution = loadClient()
   const { detail } = confirmationFixture()
+  assert.match(detail, /\[dwfconfirmation\]: dwf-confirmation:v1:/)
+  assert.ok(!detail.includes('<!-- dwf-confirmation'))
   const pending = {
     kind: 'question',
     key: 'question:session-1:call-1',

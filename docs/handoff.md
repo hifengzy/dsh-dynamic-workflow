@@ -97,8 +97,16 @@
 
 - 需求：确认弹窗从「纯文本堆砌」改为五层结构化信息：任务概览、执行影响与权限、执行计划、执行详情、操作；用户按「理解任务 → 了解影响 → 检查计划 → 按需审查脚本 → 批准执行」决策。新增 PRD UI-452–459，更新 AC-502。
 - Host：新增 `src/engine/confirmation.ts`；`create_workflow` 支持 `purpose`，`phase(name, description?)` 支持一句话说明；analyzer 记录阶段说明、并行提示、命令/产物站点与洞所属阶段；确认问题带三个选项（批准运行/请求修改/取消），`askConfirmation` 返回 `{ outcome, feedback? }`；「请求修改」不创建 run，返回修改意见与草稿路径。
-- Client：在 `conversation.composer` chain 以 `priority: -100` 注册确认 composer，只接管 `detail` 带 `<!-- dwf-confirmation:v1:<base64> -->` 标记的问题；弹窗含三页签（执行计划/命令与权限/脚本）、阶段时间轴（展开/全部展开）、影响横幅、固定底部操作与「请求修改」输入框；其余问题仍由原生 composer 处理。
+- Client：在 `conversation.composer` chain 以 `priority: -100` 注册确认 composer，只接管 `detail` 带隐藏 link-reference 标记（`[dwfconfirmation]: dwf-confirmation:v1:<base64>`）的问题；显示层不渲染该定义，旧 HTML 注释形式仍兼容解析；弹窗含三页签（执行计划/命令与权限/脚本）、阶段时间轴（展开/全部展开）、影响横幅、固定底部操作与「请求修改」输入框；其余问题仍由原生 composer 处理。
 - 降级：Question detail 同时包含可读 Markdown 与结构化标记；无富客户端的宿主显示 Markdown，仍可走原问题卡片/对话确认。
 - 验证：`npm run typecheck`、`npm test` 73/73 通过（新增结构化卡片推导、phase 说明/并行/命令与产物站点、请求修改不创建 run、composer 解析与渲染）。视觉：用真实 `client.js`（React SSR + 交互 bundle）+ 假 question carrier 在 Chromium 900×1000 暗色 token 下渲染，核对首屏、展开阶段、命令与权限页签、脚本页签与请求修改态（预览在 `/tmp/dwf-preview`，未入库）。
 - **待实机复验**：真实 DSH 会话中的 composer chain 抢占需要重启 App 或重载客户端 bundle；本轮未在桌面 App 内完成「问题卡片被替换为富弹窗」的点击验收。最小步骤：重启 App → `/workflow` 提交一个小脚本 → 确认弹窗应显示三页签、任务概览与影响横幅 → 点「请求修改」填写意见 → 主 agent 收到反馈且未创建 run。
 - 已知边界：命令风险按命令名 + 字面量参数保守推导；运行时参数无法在批准时完全预知，弹窗与 Markdown 都明确说明。同一命令在多个阶段混合读写时，命令页签的风险徽标是聚合值（阶段明细仍按站点展示）。
+
+## 确认窗机器标记泄漏修复（2026-12-06）
+
+- 现象：测试会话 `session-f12beab7-71db-419e-bbd2-c3487da00822` 的确认卡片在脚本下方显示一段 `<!-- dwf-confirmation:v1:... -->` base64。
+- 根因：确认卡片的机器可读数据最初以 HTML 注释追加到问题 `detail`；DSH 的 `MarkdownText` 对 `html` 节点按文本渲染（`case "html": return e.value`），降级问题卡片因此把注释显示成正文。若富 composer 已接管，detail 不会进入渲染，所以该现象暴露的是「富 composer 未生效时的降级路径」。
+- 修复：机器标记改为 **Markdown link reference definition**：`[dwfconfirmation]: dwf-confirmation:v1:<base64>`。DSH 渲染器对 `definition` 节点明确返回 `null`（与 `footnoteDefinition` 同），定义不会出现在正文；富 composer 仍从原始 `detail` 解析。旧 HTML 注释形式保留只读兼容解析，客户端也可接管旧 pending 卡片。
+- 验证：新增/更新测试断言新 detail 不含 `<!-- dwf-confirmation`、含隐藏 link 定义，旧格式仍可解析；`npm test` 73/73、typecheck 通过。富 composer 逻辑无变化。
+- 仍待实机：重启 App/重载客户端后，用新的小脚本确认降级卡片正文不再出现 base64；旧 pending 卡片由新 client 接管后也应显示富弹窗。

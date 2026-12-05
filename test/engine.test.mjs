@@ -422,6 +422,8 @@ return { gate: gate.exitCode };
   assert.ok(card.impact.changes.some((chip) => chip.tone === 'remote'))
 
   const detail = confirmationDetail(card)
+  assert.match(detail, /\[dwfconfirmation\]: dwf-confirmation:v1:/)
+  assert.ok(!detail.includes('<!-- dwf-confirmation'), 'the machine marker must not be a visible HTML comment')
   assert.match(detail, /## 任务概览/)
   assert.match(detail, /## 执行影响与权限/)
   assert.match(detail, /## 执行计划/)
@@ -433,6 +435,10 @@ return { gate: gate.exitCode };
   assert.equal(parsed.task.name, '发布 v0.2.0')
   assert.equal(parsed.phases[1].name, '发布门控')
   assert.equal(parseConfirmationDetail(confirmationMarkdown(card)), undefined)
+
+  // Confirmations persisted before the marker moved are still readable.
+  const legacy = `${confirmationMarkdown(card)}\n\n<!-- dwf-confirmation:v1:${Buffer.from(JSON.stringify(card), 'utf8').toString('base64')} -->`
+  assert.equal(parseConfirmationDetail(legacy).task.name, '发布 v0.2.0')
 })
 
 test('a phase description must be a compile-time string literal', () => {

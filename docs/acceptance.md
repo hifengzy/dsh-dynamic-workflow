@@ -25,7 +25,7 @@
 编译诊断格式 `{文件}:{行}:{列} {消息}` 由编译器行偏移校正保证；响应含草稿路径与「未运行任何东西」。path 字节未变 → `script_unchanged`。编译干净 → 自动进入确认（`create_workflow` 返回 `awaiting_confirmation`）。
 
 ### AC-502
-确认载荷字段：`phases`（同名合并、`loop`、可选 `description`、`parallel`）、`edges`（数据流推断，见 D21）、`commands` + `commandSites`（literal 去重与站点参数）、`artifacts` + `artifactSites`、`script`（提交原文）、`runName`、`purpose`、`source`、`maxConcurrency`、`subagentModel`。结构化卡片（`buildConfirmationCard`）据此生成任务概览、影响与权限、执行计划、执行详情与三操作；问题 detail 同时带可读 Markdown 与 base64 标记。富弹窗在 `conversation.composer` chain 抢占，标记缺失时退回 Markdown/问题卡片。
+确认载荷字段：`phases`（同名合并、`loop`、可选 `description`、`parallel`）、`edges`（数据流推断，见 D21）、`commands` + `commandSites`（literal 去重与站点参数）、`artifacts` + `artifactSites`、`script`（提交原文）、`runName`、`purpose`、`source`、`maxConcurrency`、`subagentModel`。结构化卡片（`buildConfirmationCard`）据此生成任务概览、影响与权限、执行计划、执行详情与三操作；问题 detail 同时带可读 Markdown 与隐藏的 link-reference base64 标记（HTML 注释形式仅为旧数据兼容）；降级问题卡片不显示机器标记。富弹窗在 `conversation.composer` chain 抢占，标记缺失时退回 Markdown/问题卡片。
 
 ### AC-503
 ① 同名 ask 字节未变 → 缓存；改一条 → 只活跑改动的那条（`from` 计数）；② 改一条 ask 后**其全部下游 ask 转活跑**，未改 ask 的修订仍全命中（D26 两条测试）；③ 修订后的首个 live `world.run` 关闭缓存（D15）。**操作三未实现**：子代理的工具调用不暴露给插件，无法可靠判定「写过工作区」。

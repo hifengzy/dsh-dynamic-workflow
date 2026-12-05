@@ -624,11 +624,13 @@ window.__ModuleLoader__.load({
 
     // -----------------------------------------------------------------------
     // Confirmation window: a rich composer takeover for this plugin's
-    // `askConfirmation` question. The Host puts the structured card in the
-    // question's `detail` as a base64 marker; a session without this client
-    // half still sees the readable Markdown fallback.
+    // `askConfirmation` question. The Host appends a link reference definition
+    // (`[dwfconfirmation]: dwf-confirmation:v1:<base64>`) to the detail; Markdown
+    // does not render definitions, so a session without this client half sees
+    // only the readable fallback. The old HTML-comment form is still parsed.
     // -----------------------------------------------------------------------
-    const CONFIRM_MARKER = '<!-- dwf-confirmation:v1:'
+    const CONFIRM_LINK_RE = /(?:^|\n)\[dwfconfirmation\]:\s*dwf-confirmation:v1:([A-Za-z0-9+/=]+)\s*(?:\n|$)/
+    const CONFIRM_LEGACY_MARKER = '<!-- dwf-confirmation:v1:'
     /** Parsed cards by detail string; one dialog can re-render many times. */
     const confirmationCards = new Map()
     const CONFIRM_TABS = [
@@ -689,17 +691,28 @@ window.__ModuleLoader__.load({
     function parseConfirmationDetail(detail) {
       if (typeof detail !== 'string') return undefined
       if (confirmationCards.has(detail)) return confirmationCards.get(detail)
-      const start = detail.lastIndexOf(CONFIRM_MARKER)
-      if (start < 0) return undefined
-      const from = start + CONFIRM_MARKER.length
-      const end = detail.indexOf(' -->', from)
-      if (end < 0) return undefined
+      let encoded
+      const link = CONFIRM_LINK_RE.exec(detail)
+      if (link !== null) {
+        encoded = link[1]
+      } else {
+        // Backward compatibility: confirmations created before the marker moved
+        // to a hidden link definition used an HTML comment.
+        const start = detail.lastIndexOf(CONFIRM_LEGACY_MARKER)
+        if (start >= 0) {
+          const from = start + CONFIRM_LEGACY_MARKER.length
+          const end = detail.indexOf(' -->', from)
+          if (end >= 0) encoded = detail.slice(from, end)
+        }
+      }
       let card
-      try {
-        const parsed = JSON.parse(decodeBase64Utf8(detail.slice(from, end)))
-        if (parsed && typeof parsed === 'object' && parsed.version === 1 && parsed.task && parsed.impact && parsed.config && parsed.actions && Array.isArray(parsed.phases) && Array.isArray(parsed.commands) && Array.isArray(parsed.artifacts) && Array.isArray(parsed.holes)) card = parsed
-      } catch {
-        card = undefined
+      if (encoded !== undefined) {
+        try {
+          const parsed = JSON.parse(decodeBase64Utf8(encoded))
+          if (parsed && typeof parsed === 'object' && parsed.version === 1 && parsed.task && parsed.impact && parsed.config && parsed.actions && Array.isArray(parsed.phases) && Array.isArray(parsed.commands) && Array.isArray(parsed.artifacts) && Array.isArray(parsed.holes)) card = parsed
+        } catch {
+          card = undefined
+        }
       }
       if (confirmationCards.size >= 8) {
         const oldest = confirmationCards.keys().next()

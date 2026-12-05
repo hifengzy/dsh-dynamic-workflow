@@ -37,8 +37,17 @@ export const CONFIRMATION_ACTIONS = {
 
 export type ConfirmationAction = (typeof CONFIRMATION_ACTIONS)[keyof typeof CONFIRMATION_ACTIONS]
 
-/** Marker the rich client looks for inside the question's `detail` markdown. */
-export const CONFIRMATION_MARKER = '<!-- dwf-confirmation:v1:'
+/**
+ * Machine marker carried by a question `detail`. A link reference definition
+ * is Markdown syntax that renderers do not display: the generic question card
+ * keeps showing only the readable fallback, while the rich composer reads the
+ * raw detail and decodes the card. This replaced an HTML comment because the
+ * host's Markdown renderer escapes raw HTML, which made the base64 visible.
+ */
+export const CONFIRMATION_LINK_LABEL = '[dwfconfirmation]:'
+export const CONFIRMATION_DATA_PREFIX = 'dwf-confirmation:v1:'
+/** Old HTML-comment form, still parsed for confirmations created before v0.3. */
+export const LEGACY_CONFIRMATION_MARKER = '<!-- dwf-confirmation:v1:'
 
 export interface CommandProfile {
   risk: CommandRisk
@@ -564,28 +573,38 @@ export function confirmationMarkdown(card: ConfirmationCard, scriptCap = 12_000)
   return lines.join('\n')
 }
 
-/**
- * Full question detail: the readable fallback plus the base64 marker the Web
- * client parses. Base64 keeps the payload out of the Markdown text and immune
- * to `-->` sequences in the script.
- */
-export function confirmationDetail(card: ConfirmationCard, scriptCap = 12_000): string {
-  const encoded = Buffer.from(JSON.stringify(card), 'utf8').toString('base64')
-  return `${confirmationMarkdown(card, scriptCap)}\n\n${CONFIRMATION_MARKER}${encoded} -->`
-}
-
-/** Extract the structured card from a question detail (used by tests and hosts). */
-export function parseConfirmationDetail(detail: string): ConfirmationCard | undefined {
-  const start = detail.lastIndexOf(CONFIRMATION_MARKER)
-  if (start < 0) return undefined
-  const from = start + CONFIRMATION_MARKER.length
-  const end = detail.indexOf(' -->', from)
-  if (end < 0) return undefined
+/** Decode one base64 payload into a card, rejecting a malformed marker. */
+function decodeConfirmationCard(encoded: string): ConfirmationCard | undefined {
   try {
-    const json = Buffer.from(detail.slice(from, end), 'base64').toString('utf8')
+    const json = Buffer.from(encoded, 'base64').toString('utf8')
     const parsed = JSON.parse(json) as ConfirmationCard
     return parsed !== null && typeof parsed === 'object' && parsed.version === 1 ? parsed : undefined
   } catch {
     return undefined
   }
+}
+
+/**
+ * Full question detail: the readable fallback plus a hidden machine marker.
+ * The link reference definition is not rendered by Markdown, so a host without
+ * the rich composer shows only the readable document; the composer parses the
+ * raw detail for the structured card.
+ */
+export function confirmationDetail(card: ConfirmationCard, scriptCap = 12_000): string {
+  const encoded = Buffer.from(JSON.stringify(card), 'utf8').toString('base64')
+  return `${confirmationMarkdown(card, scriptCap)}\n\n${CONFIRMATION_LINK_LABEL} ${CONFIRMATION_DATA_PREFIX}${encoded}\n`
+}
+
+/** Extract the structured card from a question detail (used by tests and hosts). */
+export function parseConfirmationDetail(detail: string): ConfirmationCard | undefined {
+  // Current form: a link reference definition, invisible in rendered Markdown.
+  const link = /(?:^|\n)\[dwfconfirmation\]:\s*dwf-confirmation:v1:([A-Za-z0-9+/=]+)\s*(?:\n|$)/.exec(detail)
+  if (link !== null) return decodeConfirmationCard(link[1])
+  // Legacy form: an HTML comment, visible in some renderers.
+  const start = detail.lastIndexOf(LEGACY_CONFIRMATION_MARKER)
+  if (start < 0) return undefined
+  const from = start + LEGACY_CONFIRMATION_MARKER.length
+  const end = detail.indexOf(' -->', from)
+  if (end < 0) return undefined
+  return decodeConfirmationCard(detail.slice(from, end))
 }

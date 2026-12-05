@@ -63,7 +63,7 @@
 - **新决定**：
   - Host 侧新增 `src/engine/confirmation.ts`，把编译清单整理为五层结构：任务概览（名称/目的/来源/草稿/规模/有效期）、执行影响与权限（等级/摘要/变更/风险/权限，按命令与脚本保守推导）、执行计划（阶段说明、并行/循环、叶子子代理、命令、产物、前置阶段）、执行详情（运行配置、命令白名单、产物、洞、脚本全文）与操作（取消/请求修改/批准运行）。
   - `create_workflow` 新增可选 `purpose`（saved 缺省用其 `description`）；`phase(name, description?)` 新增可选说明；analyzer 增记 `commandSites`/`artifactSites`、phase 并行提示、洞所属阶段。清单仍由同一编译器产出（NFR-201 单一来源）。
-  - Web 端在 `conversation.composer` chain 以 `priority: -100` 注册自己的 composer，只接管 `detail` 中带 `<!-- dwf-confirmation:v1:<base64> -->` 标记的单问题；其余问题交还原生 composer。弹窗复用 DSH 的 layer-2/mask/elevation/radius token，信息不足时如实留空。
+  - Web 端在 `conversation.composer` chain 以 `priority: -100` 注册自己的 composer，只接管 `detail` 中带隐藏 link-reference 标记（`[dwfconfirmation]: dwf-confirmation:v1:<base64>`）的单问题；其余问题交还原生 composer。标记最初写成 HTML 注释，但 DSH 的 Markdown 渲染会转义原始 HTML，导致 base64 在降级问题卡片里可见（2026-12-06 修复为隐藏定义）。弹窗复用 DSH 的 layer-2/mask/elevation/radius token，信息不足时如实留空。
   - 结构化卡片同时生成一份可读 Markdown；无富客户端的宿主仍显示 Markdown 与原有问题卡片/对话确认，不跳过门控。
   - 「请求修改」不启动、不创建 run：结构化 UI 把文字意见回传主 agent，`create_workflow` 以「尚未运行任何东西 + 修改意见 + 草稿路径」结束，脚本编辑后重新走确认。
 - **原因**：确认窗的核心不是展示全部原文，而是让用户按「理解任务 → 了解影响 → 检查计划 → 按需审查脚本 → 批准执行」的顺序完成决策；影响与权限必须从命令语义保守推导，不能把未知命令断言为会修改。用 chain composer + `detail` 标记避免新增私有 Host↔Client wire，也保留 CLI/headless 的降级路径。
