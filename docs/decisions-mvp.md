@@ -213,3 +213,8 @@
 - **理由**：Client contribution 是 DSH 公开 API 中唯一能给第三方命令提供图标、中文标题和别名的路径；Host 命令保留给非 Web 宿主与自定义命令名，保证 `/workflow` 仍能在 TUI/headless 使用。菜单行是纯展示层，参数与创作语义仍复用同一份 directive。
 - **影响**：Web 下 `/workflow` 不再写 `command/run` / `command/done` 生命周期节点，启动表现为一条用户消息；非 Web 宿主与 `menuEntry: host` 行为不变。`dsh.client.inject` 增加 `dsh-client-ui-commands` 与 `dsh-client-ui-input-trigger`；设置面板从 6 项变为 7 项；`npm test` 85 项通过，`npm run typecheck` 通过。Web 原生行的实机视觉验收需要重启 App/重载行并刷新页面，尚未在本次会话完成。
 - **替代方案**：给 DSH 上游提 `CommandDefinition.presentation`（0.2.2-rc.5 与 0.2.3-alpha.4 均无此字段）；用私有字段隐藏 Host 行（跨版本易碎，放弃）；只缩短 description（无法满足图标/中文标题/英文别名三项，放弃）。
+
+### 2026-12-07 审查后的实现调整
+
+- 以独立的斜杠输入源替代 `commandUi.register`。输入源复用 DSH 的菜单渲染器，避开 Host 命令与 Client contribution 的同名合并。只有当前会话的 Host 目录确认无同名命令及本插件定义时，输入源才提供 Web 菜单项。目录失败或超时期间暂缓显示，后续打开菜单可重试。
+- `commands/change`、Agent 预设变更和连接重置会废弃旧目录探测。等待中的菜单查询立即转向新一轮探测，单次最多等待 3 秒。Host 目录接口不支持取消，迟到响应会被丢弃。点选只向编辑器返回带位置校验的文本替换，附件拒绝会保留草稿。

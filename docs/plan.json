@@ -808,13 +808,13 @@
       "track": "interaction",
       "stage": "m2",
       "title": "工作流命令菜单行改为原生外观",
-      "summary": "Web 菜单行改为 Client contribution：工作流图标 + 工作流 + workflow + 8 字说明；Host 命令保留给非 Web。",
-      "detail": "DSH 0.2.2-rc.5 只给 first-party 命令渲染 label/alias/icon，第三方 Host 命令没有这个面，且同名 client contribution 会触发 catalog 冲突。实现：Web carrier 存在时 Host 不注册斜杠命令；client.js 注册 commandUi contribution（icon + label 工作流 + name workflow + description 用脚本编排子代理），并注册一个不产生菜单行的 / 输入源接管参数/claim/chip；参数路径调用 session.prompt 发送与 Host 命令相同的 directive，test/client.test.mjs 逐字对拍。Host 保留非 Web、自定义 commandName 与 menuEntry: host 的斜杠命令；新增 menuEntry 设置。npm test 85/85、typecheck 通过；Host 热更新与浏览器旧 bundle 错位导致命令一度消失，已改为原生行默认可见并重载客户端；点选/裸 Enter 改为先写回 `/workflow ` 进入输入模式；待重开 / 菜单核对视觉与输入。",
+      "summary": "Web 菜单项经独立的斜杠输入源呈现原生外观。Host 命令保留给非 Web、强制 Host 和自定义名称。",
+      "detail": "DSH 0.2.2-rc.5 在 Host 命令与 Client contribution 同名时会抛错。PR #6 审查修复改用独立斜杠输入源，仅在当前会话的命令目录确认没有 Host 入口时渲染 Web 行，保留图标、中文标题、英文别名和短说明。每次目录探测最多等待 3 秒，命令目录变更会立即结束对旧探测的等待，迟到结果不生效。点选只预填命令。存在附件时提示并保留原草稿。npm test 87/87、typecheck 通过。待实机复验 auto 和 host 两种模式下的菜单与点选。",
       "status": "done",
       "basis": "documented",
       "human": {
         "type": "test",
-        "action": "在真实 DSH 会话的 / 菜单核对工作流原生行并触发一次",
+        "action": "在真实 DSH 会话先用 auto 再用 host 打开 / 菜单，核对各自的入口，并确认 auto 下点选只预填",
         "preparation": "重启 App 或在插件管理里关闭再开启 dynamic-workflow 行，然后刷新 Web 页面；打开会话输入 /",
         "when": "M2 交付前"
       },

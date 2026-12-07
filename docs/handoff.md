@@ -7,7 +7,7 @@
 - 第一版能力：`/workflow` 斜杠命令 → 作者合约加载 → `create_workflow` 编译（strict + facade 单源 + 15 类静态诊断）→ 确认（问题卡片或对话确认）→ 后台 job 运行（真实子代理、`world.run`、`files`/`git`、`report`、`artifact.file/markdown`、`phase`、`log`、`channel`/`future`）→ 落定通知；运行中 `fill_workflow_hole` 生长（同 run、journal 重放）；运行面板（输入框药丸：阶段时间轴/责任人 chip/阶段详情右侧标签页/artifact 清单/折叠 log，数据来自 client jobs 服务与带标签进度行）、`eval_workflow_snippet` 试车台、`save_workflow`/`list_saved_workflows` 保存库（含 `create_workflow {saved}`）、`amend_workflow` 修订（前代 superseded、导入缓存、新 run id + `resumedFrom`、`script_unchanged`、原地调参）；escalation（`escalate_workflow_question` / `resolve_workflow_question`、三次上限、无超时、快照兜底）；`get/list/resume/stop` 查询与控制；插件详情页设置面板（6 个实时设置项）。
 - 决策落定：`docs/decisions-mvp.md`（D1–D14）记录技术栈、确认窗、沙箱、journal、存储、子代理、通知、设置项与 MVP 边界；决策日志追加 D-003。
 - 覆盖表：`docs/mvp-coverage.md` 逐条对照 PRD 的 FR/UI/NFR/AC，明确 ✔ / ◐ / ✗。
-- 验证：`npm test` 现为 85 项全通过（含编译诊断、journal 重放、hole、artifact、宿主闭环、amend/escalation、阶段时间轴与阶段详情、原生命令行与入口回退）；`npm run typecheck` 通过；实机冒烟结果见下节。
+- 验证：`npm test` 现为 87 项全通过（含编译诊断、journal 重放、hole、artifact、宿主闭环、amend/escalation、阶段时间轴与阶段详情、原生命令行与入口回退）；`npm run typecheck` 通过；实机冒烟结果见下节。
 
 ## 实机验证
 
@@ -120,3 +120,10 @@
 - 验证：`npm run typecheck` 通过；`npm test` 85/85 通过（新增入口决策矩阵、Web 无 Host 命令、原生行 face、参数解析/claim/directive 对拍、旧 Host 命令回退）。**实机诊断（2026-12-07 14:04–14:12）**：Host 热更新先移除了旧斜杠命令，而浏览器仍运行旧 `client.js`（没有原生行），菜单里因此完全没有入口。重载插件行后新客户端已加载并完成 commandUi 注册（调试期标记已清理）；原生行默认可见的修复已生效。**待确认**：重新打开 `/` 菜单核对图标、标题、别名与右对齐说明。
 - 输入模式修复（2026-12-07）：菜单点选或裸 `/workflow` Enter 原先会立即发送空需求指令；现改为先把 `/workflow ` 写回输入框并聚焦，带需求回车才提交；空格 claim 的空参数返回「请先输入工作流需求」。点选与裸 Enter 只预填输入框，不弹提示文案。`test/client.test.mjs` 覆盖点选不发送、裸 Enter 进入输入模式、空 claim 拒绝与带需求提交；`npm test` 85/85、typecheck 通过。
 - 取舍：Web 下 `/workflow` 不再写 `command/run` / `command/done` 生命周期节点，启动表现为一条用户消息；非 Web 与 `menuEntry: host` 保持旧行为。自定义 `commandName` 仍走 Host 行（原生行固定 `/workflow`）。
+
+### PR #6 审查修复（2026-12-07）
+
+- Web 菜单项改由独立的斜杠输入源提供，通过 DSH 同一个菜单渲染器展示。每个会话的目录确认无同名或同定义 Host 命令后才显示。目录不可用时暂缓显示 Web 行，避免与 Host 命令冲突。
+- 每次目录探测最多等待 3 秒。`commands/change` 会结束对旧探测的等待，菜单查询转向新目录，迟到结果不会覆盖新状态。探测超时后，下次打开菜单可重试。
+- 点选通过输入源的文本替换接口预填 `/workflow `。附件存在时保留原草稿并提示，编辑器缺失或输入位置失效时不会提交消息。
+- `npm test` 87/87 通过，`npm run typecheck` 通过。已覆盖目录延迟、失败、挂起后恢复、迟到响应、缺失编辑器与附件。待在真实 DSH 打开 `/` 菜单，复验 `auto` 和 `host` 模式下各自的入口、外观与点选。<!-- task:native-command-row -->

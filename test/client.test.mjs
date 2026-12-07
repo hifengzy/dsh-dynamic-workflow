@@ -8,7 +8,7 @@ import { confirmationDetail } from '../dist/engine/confirmation.js'
  * Load the client half the way the Web module loader does, with a minimal React
  * stand-in, and check the two contributions it promises.
  */
-function loadClient() {
+function loadClient(timers = { setTimeout, clearTimeout }) {
   const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
   let contribution
   const window = {
@@ -30,7 +30,7 @@ function loadClient() {
     if (name === 'react-dom') return { createPortal: (node) => node }
     throw new Error(`unexpected require: ${name}`)
   }
-  runInNewContext(source, { window, console })
+  runInNewContext(source, { window, console, AbortController, AbortSignal, ...timers })
   assert.ok(contribution !== undefined, 'client module must register through __ModuleLoader__')
   return contribution
 }
@@ -50,7 +50,7 @@ function findPill(node) {
   return undefined
 }
 
-function fakeContext({ withJobs = false, withCommandEntry = false, catalog = [], catalogError, promptFailure } = {}) {
+function fakeContext({ withJobs = false, withCommandEntry = false, catalog = [], catalogList, promptFailure } = {}) {
   const registrations = []
   const injected = []
   const tabTypes = []
@@ -60,6 +60,7 @@ function fakeContext({ withJobs = false, withCommandEntry = false, catalog = [],
   const prompts = []
   const drafts = []
   const notices = []
+  const commandChangeListeners = new Set()
   const jobs = withJobs
     ? {
         state: { getSnapshot: () => ({ rows: {}, observed: {} }), subscribe: () => () => undefined },
@@ -109,13 +110,11 @@ function fakeContext({ withJobs = false, withCommandEntry = false, catalog = [],
     scope: (id) => (id === 'session-1' ? scope : undefined),
   }
   const remote = {
-    commands: {
-      list: async () => {
-        if (catalogError !== undefined) throw new Error(catalogError)
-        return { ok: true, value: catalog }
-      },
+    $on(event, listener) {
+      if (event !== 'commands/change') return () => undefined
+      commandChangeListeners.add(listener)
+      return () => commandChangeListeners.delete(listener)
     },
-    $on: () => () => undefined,
   }
   const commandUi = {
     register(contribution) {
@@ -139,7 +138,13 @@ function fakeContext({ withJobs = false, withCommandEntry = false, catalog = [],
     ...(withJobs ? { jobs } : {}),
     sidebarRight,
     sidebarRightTabs,
-    ...(withCommandEntry ? { commandUi, inputTriggers, sessions, remote } : {}),
+    ...(withCommandEntry ? {
+      commandUi,
+      inputTriggers,
+      sessions,
+      remote,
+      'remote.commands': { list: catalogList ?? (async () => ({ ok: true, value: catalog })) },
+    } : {}),
   }
   const ctx = {
     get: (name) => services[name],
@@ -175,13 +180,17 @@ function fakeContext({ withJobs = false, withCommandEntry = false, catalog = [],
     drafts,
     notices,
     services,
-    sessionFace,
+    inputFacade,
+    commandChange: () => {
+      for (const listener of commandChangeListeners) listener()
+    },
   }
 }
 
-/** Let the client's catalog probe (a microtask plus the RPC) settle. */
-function tick() {
-  return new Promise((resolve) => setTimeout(resolve, 0))
+const workflowSession = { sessionId: 'session-1' }
+
+function workflowCandidates(source, query = '', position = 'leading') {
+  return source.candidates(workflowSession, { query, position, signal: new AbortController().signal })
 }
 
 test('client module registers the row settings panel', () => {
@@ -211,111 +220,170 @@ test('client module registers the row settings panel', () => {
   assert.equal(tabTypes[0].multiple, true)
 })
 
-test('the native command row carries the icon, Chinese title and English alias', async () => {
+test('the slash source renders the native workflow face and matches both names', async () => {
   const contribution = loadClient()
   const { ctx, commandContributions, commandSources } = fakeContext({ withCommandEntry: true })
   contribution.module.apply(ctx)
-  await tick()
-  assert.equal(commandContributions.length, 1)
-  const row = commandContributions[0]
-  assert.equal(row.name, 'workflow')
-  assert.equal(row.label(), '工作流')
-  assert.equal(row.description(), '用脚本编排子代理')
-  assert.notEqual(row.label().toLowerCase(), row.name.toLowerCase(), 'label differs from the name, so the alias renders')
-  assert.equal(typeof row.icon, 'function')
-  assert.equal(row.icon({ size: 14 }).type, 'svg')
-  assert.equal(row.available({ sessionId: 'session-1' }), true)
+  assert.equal(commandContributions.length, 0, 'do not merge this row into the Host command catalog')
   assert.equal(commandSources.length, 1)
   const source = commandSources[0]
   assert.equal(source.trigger, '/')
   assert.equal(source.name, 'dsh-dynamic-workflow')
   assert.equal(source.showGroupTitle, false)
-  assert.equal((await source.candidates({ sessionId: 'session-1' }, { query: '', position: 'inline' })).length, 0)
+
+  const [row] = await workflowCandidates(source)
+  assert.equal(row.name, 'workflow')
+  assert.equal(row.label, '工作流')
+  assert.equal(row.description, '用脚本编排子代理')
+  assert.equal(row.icon({ size: 14 }).type, 'svg')
+  assert.equal((await workflowCandidates(source, 'WORK')).length, 1)
+  assert.equal((await workflowCandidates(source, '工作')).length, 1)
+  assert.equal((await workflowCandidates(source, 'other')).length, 0)
+  assert.equal((await workflowCandidates(source, '', 'inline')).length, 0)
 })
 
 test('the native row prefills the input and the claim starts the directive', async () => {
   const contribution = loadClient()
-  const { ctx, commandContributions, commandSources, prompts, drafts, notices } = fakeContext({ withCommandEntry: true })
+  const { ctx, commandSources, prompts, drafts, notices } = fakeContext({ withCommandEntry: true })
   contribution.module.apply(ctx)
-  await tick()
-  commandContributions[0].ui.run({ sessionId: 'session-1' })
-  await tick()
+  const source = commandSources[0]
+  const [candidate] = await workflowCandidates(source)
+  const outcome = source.onPick({ session: workflowSession, candidate })
+  assert.equal(outcome.text, '/workflow ')
   assert.equal(prompts.length, 0, 'picking the row must not send immediately')
-  assert.equal(drafts.at(-1), '/workflow ')
   assert.equal(notices.length, 0, 'picking the row only prefills the composer')
 
-  const source = commandSources[0]
-  const claim = source.matchSpace({ sessionId: 'session-1' }, '/workflow')
+  const claim = source.matchSpace(workflowSession, '/workflow')
   assert.equal(claim.claim.name, 'workflow')
   assert.equal(claim.claim.token, '/workflow ')
-  const chinese = source.matchSpace({ sessionId: 'session-1' }, '/工作流')
+  const chinese = source.matchSpace(workflowSession, '/工作流')
   assert.equal(chinese.claim.token, '/工作流 ')
-  assert.equal(
-    await source.matchEnter({ sessionId: 'session-1' }, '/workflow', new AbortController().signal, { attachments: 0 }),
-    'handled',
-  )
+  const signal = new AbortController().signal
+  assert.equal(await source.matchEnter(workflowSession, '/workflow', signal, { attachments: 0 }), 'handled')
   assert.equal(prompts.length, 0, 'bare Enter opens input mode instead of sending')
   assert.equal(drafts.at(-1), '/workflow ')
   assert.equal(notices.length, 0, 'bare Enter opens input mode without a notice')
-  const outcome = await source.matchEnter(
-    { sessionId: 'session-1' },
-    '/workflow 调研 CLI',
-    new AbortController().signal,
-    { attachments: 0 },
-  )
-  assert.equal(typeof outcome.claim.submit, 'function')
+
+  const input = await source.matchEnter(workflowSession, '/workflow 调研 CLI', signal, { attachments: 0 })
+  assert.equal(typeof input.claim.submit, 'function')
   assert.equal(prompts.length, 0, 'matchEnter claims the line; submit runs it')
   assert.equal((await claim.claim.submit('', {}, [])).kind, 'error')
-  const settled = await outcome.claim.submit('调研 CLI', {}, [])
-  assert.equal(settled.kind, 'success')
+  assert.equal((await input.claim.submit('调研 CLI', {}, [])).kind, 'success')
   assert.equal(prompts.length, 1)
   assert.match(prompts[0].content[0].text, /调研 CLI/)
-  assert.equal(
-    await source.matchEnter({ sessionId: 'session-1' }, '/workflowx 调研', new AbortController().signal, { attachments: 0 }),
-    undefined,
-  )
+  assert.equal(await source.matchEnter(workflowSession, '/workflowx 调研', signal, { attachments: 0 }), undefined)
   await assert.rejects(
-    () => source.matchEnter({ sessionId: 'session-1' }, '/workflow 调研', new AbortController().signal, { attachments: 1 }),
+    () => source.matchEnter(workflowSession, '/workflow 调研', signal, { attachments: 1 }),
     /不支持附件/,
   )
 })
 
-test('a registered Host command keeps the native row off', async () => {
+test('menu pick never sends when the composer is missing or attachments are present', async () => {
   const contribution = loadClient()
+  const { ctx, commandSources, prompts, drafts, notices, inputFacade, services } = fakeContext({ withCommandEntry: true })
+  contribution.module.apply(ctx)
+  const source = commandSources[0]
+  const [candidate] = await workflowCandidates(source)
+  const pick = { session: workflowSession, candidate }
+  inputFacade.state.getSnapshot = () => ({ phase: 'plain', attachmentIds: ['upload'] })
+  assert.equal(source.onPick(pick), 'handled')
+  assert.match(notices.at(-1).text, /不支持附件/)
+  assert.equal(drafts.length, 0)
+
+  services.sessions.scope = () => undefined
+  assert.equal(source.onPick(pick).text, '/workflow ', 'only return a guarded composer edit')
+  await Promise.resolve()
+  assert.equal(prompts.length, 0)
+})
+
+test('a delayed or failed Host catalog never adds a conflicting candidate', async () => {
+  const contribution = loadClient()
+  let complete
+  const hostCatalog = new Promise((resolve) => { complete = resolve })
   const { ctx, commandContributions, commandSources } = fakeContext({
     withCommandEntry: true,
-    catalog: [{ name: 'workflow', definitionId: 'dsh-dynamic-workflow', description: '用脚本编排子代理' }],
+    catalogList: () => hostCatalog,
   })
   contribution.module.apply(ctx)
-  // The row is visible by default; the catalog answer removes it before the
-  // menu is likely opened.
-  assert.equal(commandContributions.length, 1)
-  await tick()
-  assert.deepEqual(commandContributions, [])
-  // The argument source stays registered but is inert: the command source
-  // matches the Host command first, and this source answers undefined in host
-  // mode.
-  assert.equal(commandSources.length, 1)
-  assert.equal(commandSources[0].matchSpace({ sessionId: 'session-1' }, '/workflow'), undefined)
-})
+  const source = commandSources[0]
+  const candidates = workflowCandidates(source)
+  assert.equal(commandContributions.length, 0)
+  assert.equal(source.matchSpace(workflowSession, '/workflow'), undefined)
+  complete({ ok: true, value: [{ name: 'workflow' }] })
+  assert.equal((await candidates).length, 0)
+  assert.equal(source.matchSpace(workflowSession, '/workflow'), undefined)
 
-test('a failed catalog probe keeps the native row', async () => {
-  const contribution = loadClient()
-  const { ctx, commandContributions } = fakeContext({ withCommandEntry: true, catalogError: 'probe failed' })
-  contribution.module.apply(ctx)
-  await tick()
-  assert.equal(commandContributions.length, 1)
-})
-
-test('an older Host command without a definition id still keeps the native row off', async () => {
-  const contribution = loadClient()
-  const { ctx, commandContributions } = fakeContext({
+  const failed = fakeContext({
     withCommandEntry: true,
-    catalog: [{ name: 'workflow', description: 'old description' }],
+    catalogList: async () => { throw new Error('probe failed') },
+  })
+  contribution.module.apply(failed.ctx)
+  assert.equal(failed.commandContributions.length, 0)
+  assert.equal((await workflowCandidates(failed.commandSources[0])).length, 0)
+})
+
+test('a custom-named Host entry keeps its own spelling', async () => {
+  const contribution = loadClient()
+  const { ctx, commandSources } = fakeContext({
+    withCommandEntry: true,
+    catalog: [{ name: 'my-workflow', definitionId: 'dsh-dynamic-workflow' }],
   })
   contribution.module.apply(ctx)
-  await tick()
-  assert.deepEqual(commandContributions, [])
+  assert.equal((await workflowCandidates(commandSources[0])).length, 0)
+})
+
+test('commands/change replaces a hung probe and discards its late result', async () => {
+  const contribution = loadClient()
+  let requests = 0
+  let completeStale
+  const stale = new Promise((resolve) => { completeStale = resolve })
+  const host = { ok: true, value: [{ name: 'workflow' }] }
+  const { ctx, commandChange, commandSources } = fakeContext({
+    withCommandEntry: true,
+    catalogList: async (...args) => {
+      assert.deepEqual(args, ['session-1'], 'the generated Host RPC accepts only the session id')
+      requests += 1
+      if (requests === 1) return host
+      if (requests === 2) return stale
+      return { ok: true, value: [] }
+    },
+  })
+  contribution.module.apply(ctx)
+  const source = commandSources[0]
+  assert.equal((await workflowCandidates(source)).length, 0)
+  commandChange()
+  const pendingMenu = workflowCandidates(source)
+  await Promise.resolve()
+  assert.equal(requests, 2)
+  commandChange()
+  assert.equal((await pendingMenu).length, 1, 'the existing menu request must move to the new probe')
+  completeStale(host)
+  await Promise.resolve()
+  assert.equal((await workflowCandidates(source)).length, 1)
+  assert.equal(requests, 3)
+})
+
+test('a timed-out catalog probe leaves a later menu open retryable', async () => {
+  let timeOut
+  const contribution = loadClient({
+    setTimeout(callback) { timeOut = callback },
+    clearTimeout() {},
+  })
+  let requests = 0
+  const { ctx, commandSources } = fakeContext({
+    withCommandEntry: true,
+    catalogList: () => {
+      requests += 1
+      return requests === 1 ? new Promise(() => {}) : Promise.resolve({ ok: true, value: [] })
+    },
+  })
+  contribution.module.apply(ctx)
+  const candidates = workflowCandidates(commandSources[0])
+  await Promise.resolve()
+  timeOut()
+  assert.equal((await candidates).length, 0)
+  assert.equal((await workflowCandidates(commandSources[0])).length, 1)
+  assert.equal(requests, 2)
 })
 
 test('the client directive matches the Host directive line for line', async () => {

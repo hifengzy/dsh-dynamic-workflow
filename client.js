@@ -5,9 +5,8 @@
  *
  * The Host owns runs and authoring. This module renders the Web-facing command
  * row because DSH only gives first-party Host commands a localized label,
- * alias and icon; a client contribution supplies all three. The row is
- * registered only when the Host command of the same name is absent (the Host
- * side makes that decision and this module verifies it against the catalog).
+ * alias and icon. An independent slash source supplies that face after the
+ * session catalog confirms that the Host owns neither the name nor the entry.
  */
 window.__ModuleLoader__.load({
   id: 'dsh-dynamic-workflow',
@@ -21,6 +20,7 @@ window.__ModuleLoader__.load({
     const WORKFLOW_COMMAND_NAME = 'workflow'
     const WORKFLOW_COMMAND_LABEL = '工作流'
     const WORKFLOW_COMMAND_DESCRIPTION = '用脚本编排子代理'
+    const WORKFLOW_CATALOG_TIMEOUT_MS = 3000
 
     const COLORS = {
       text: 'var(--dsw-alias-text-1, inherit)',
@@ -61,13 +61,6 @@ window.__ModuleLoader__.load({
       { key: 'authoringGate', kind: 'boolean', label: '作者合约门控', help: '未加载作者合约时拒绝创作工具（PRD FR-301）。' },
     ]
 
-    /**
-     * Native `/workflow` row state. The Host command and this client row are
-     * mutually exclusive: the client row may only exist when the Host command
-     * of the same name is absent, otherwise DSH's catalog synthesis throws on
-     * the name collision. A catalog probe (plus `commands/change`) keeps that
-     * invariant across hot reloads and the `menuEntry: host` setting.
-     */
     let workflowEntry
 
     function workflowDirective(request) {
@@ -118,34 +111,11 @@ window.__ModuleLoader__.load({
       return String(error)
     }
 
-    function workflowEntryActive() {
-      return workflowEntry !== undefined && workflowEntry.hostCommand !== true
-    }
-
-    /**
-     * The argument source may exist before the catalog probe settles. A Host
-     * command of the same name wins the pipeline's earlier match, so keeping
-     * this source alive is safe and keeps typed `/workflow <需求>` from falling
-     * through to the model while the probe is pending.
-     */
-    function workflowSourceReady() {
-      return workflowEntryActive() && workflowEntry.sessions !== undefined
-    }
-
     function workflowBinding(sessionId) {
       const sessions = workflowEntry && workflowEntry.sessions
       if (!sessions || typeof sessions.binding !== 'function') return undefined
       try {
         return sessions.binding(sessionId)
-      } catch {
-        return undefined
-      }
-    }
-
-    function workflowSnapshot(face) {
-      if (!face || typeof face.getSnapshot !== 'function') return undefined
-      try {
-        return face.getSnapshot()
       } catch {
         return undefined
       }
@@ -167,8 +137,8 @@ window.__ModuleLoader__.load({
 
     /**
      * Enter command-input mode instead of sending the directive immediately.
-     * The menu pick and a bare `/workflow` Enter both land here; the user then
-     * types the requirement and presses Enter once, which submits the claim.
+     * A bare `/workflow` Enter lands here; the user then types the requirement
+     * and presses Enter once, which submits the claim.
      */
     function enterWorkflowInputMode(sessionId) {
       const input = workflowInput(sessionId)
@@ -270,321 +240,188 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function readWorkflowSessionList(sessions) {
-      const list = sessions && sessions.list
-      if (!list) return undefined
-      if (typeof list.getSnapshot === 'function') {
-        try {
-          return list.getSnapshot()
-        } catch {
-          return undefined
-        }
-      }
-      return list
-    }
-
-    function clearWorkflowSessionWatch(entry) {
-      if (typeof entry.sessionUnsubscribe === 'function') {
-        try {
-          entry.sessionUnsubscribe()
-        } catch {
-          // The session generation may already be gone.
-        }
-      }
-      entry.sessionUnsubscribe = undefined
-      entry.watchedSessionId = undefined
-    }
-
-    function watchWorkflowSession(ctx, entry, binding) {
-      if (entry.watchedSessionId === binding.sessionId && entry.sessionUnsubscribe !== undefined) return
-      clearWorkflowSessionWatch(entry)
-      entry.watchedSessionId = binding.sessionId
+    function workflowCatalog(entry, sessionId) {
+      const binding = workflowBinding(sessionId)
+      const commands = entry.commands
+      if (entry.disposed || !binding || !commands || typeof commands.list !== 'function') return undefined
+      if (entry.sessions.subagentAddress?.(sessionId) !== undefined) return undefined
       const face = binding.session
-      if (!face || typeof face.subscribe !== 'function') return
-      const off = face.subscribe(() => {
-        const snapshot = workflowSnapshot(face)
-        if (snapshot && snapshot.openState === 'open') {
-          clearWorkflowSessionWatch(entry)
-          scheduleWorkflowEntryRefresh(ctx, entry)
+      const cached = entry.catalogs.get(face)
+      if (cached) return cached
+
+      const catalogs = entry.catalogs
+      const generation = entry.catalogGeneration.signal
+      const record = { clientOwns: undefined, ready: undefined }
+      catalogs.set(face, record)
+      record.ready = new Promise((resolve) => {
+        let settled = false
+        const finish = (clientOwns) => {
+          if (settled) return
+          settled = true
+          clearTimeout(timer)
+          generation.removeEventListener('abort', invalidate)
+          record.clientOwns = clientOwns
+          // Leave failed probes retryable when the user opens the menu again.
+          if (clientOwns === undefined) catalogs.delete(face)
+          resolve(clientOwns)
         }
+        const invalidate = () => finish(undefined)
+        const timer = setTimeout(invalidate, WORKFLOW_CATALOG_TIMEOUT_MS)
+        generation.addEventListener('abort', invalidate, { once: true })
+        // DSH 0.2.2's commands.list takes only a session id. Bound the
+        // local wait and discard obsolete replies without cancelling the RPC.
+        Promise.resolve()
+          .then(() => settled ? undefined : commands.list(sessionId))
+          .then((result) => {
+            if (settled) return
+            if (!result || result.ok !== true || !Array.isArray(result.value)) {
+              finish(undefined)
+              return
+            }
+            const hostOwns = result.value.some((descriptor) => descriptor
+              && (descriptor.definitionId === WORKFLOW_DEFINITION_ID || descriptor.name === WORKFLOW_COMMAND_NAME))
+            finish(!hostOwns)
+          }, invalidate)
       })
-      entry.sessionUnsubscribe = typeof off === 'function' ? off : undefined
+      return record
     }
 
-    function scheduleWorkflowEntryRefresh(ctx, entry) {
-      if (entry.disposed) return
-      if (entry.refreshing) {
-        entry.pending = true
-        return
+    async function workflowEntryOwner(entry, sessionId, signal) {
+      // A catalog change invalidates the previous response, even if its RPC
+      // never settles. An open menu can continue with the new generation.
+      while (!entry.disposed && !signal?.aborted) {
+        const generation = entry.catalogGeneration
+        const record = workflowCatalog(entry, sessionId)
+        if (!record) return undefined
+        const clientOwns = await record.ready
+        if (generation === entry.catalogGeneration) return signal?.aborted ? undefined : clientOwns
       }
-      entry.refreshing = true
-      const done = () => {
-        entry.refreshing = false
-        if (entry.pending && !entry.disposed) {
-          entry.pending = false
-          scheduleWorkflowEntryRefresh(ctx, entry)
-        }
-      }
-      Promise.resolve()
-        .then(() => refreshWorkflowEntry(ctx, entry))
-        .then(done, (error) => {
-          console.warn('[dynamic-workflow] command entry probe failed: ' + workflowErrorText(error))
-          ensureWorkflowContribution(entry)
-          done()
-        })
+      return undefined
     }
 
-    /**
-     * Probe the active session's catalog. The Host command is global, so one
-     * ordinary session is enough; an unopened session is watched until it opens.
-     * A failed probe keeps the client row: the default Web host has no Host
-     * command, and a missing command is worse than a rare same-name collision.
-     */
-    async function refreshWorkflowEntry(ctx, entry) {
-      if (!entry.sessions || !entry.remote || !entry.remote.commands || typeof entry.remote.commands.list !== 'function') {
-        ensureWorkflowContribution(entry)
-        return
-      }
-      const list = readWorkflowSessionList(entry.sessions)
-      if (!list || !Array.isArray(list.ids)) return
-      let watchedColdSession = false
-      for (const id of list.ids) {
-        const summary = list.byId ? list.byId[id] : undefined
-        if (summary && summary.origin === 'subagent') continue
-        const binding = entry.sessions && typeof entry.sessions.binding === 'function'
-          ? entry.sessions.binding(id)
-          : undefined
-        if (!binding) continue
-        const snapshot = workflowSnapshot(binding.session)
-        if (!snapshot || snapshot.openState !== 'open') {
-          // Keep looking for an already-open session; remember the first cold
-          // one so opening it triggers another probe.
-          if (!watchedColdSession) {
-            watchWorkflowSession(ctx, entry, binding)
-            watchedColdSession = true
-          }
-          continue
-        }
-        clearWorkflowSessionWatch(entry)
-        let result
-        try {
-          result = await entry.remote.commands.list(id)
-        } catch (error) {
-          console.warn('[dynamic-workflow] command catalog probe failed; keeping the native row')
-          ensureWorkflowContribution(entry)
-          return
-        }
-        if (!result || result.ok !== true) {
-          console.warn('[dynamic-workflow] command catalog probe failed; keeping the native row')
-          ensureWorkflowContribution(entry)
-          return
-        }
-        const descriptors = Array.isArray(result.value) ? result.value : []
-        // Name alone is enough: both DSH's catalog synthesis and our
-        // contribution reject a same-name Host command, including an older
-        // build of this plugin that predates the definition id.
-        const hostOwnsEntry = descriptors.some((descriptor) => descriptor
-          && (descriptor.definitionId === WORKFLOW_DEFINITION_ID || descriptor.name === WORKFLOW_COMMAND_NAME))
-        applyHostCommand(entry, hostOwnsEntry)
-        return
-      }
-    }
-
-    function disposeWorkflowContribution(entry) {
-      if (typeof entry.contributionDisposer === 'function') {
-        try {
-          entry.contributionDisposer()
-        } catch (error) {
-          console.warn('[dynamic-workflow] command row disposal failed: ' + workflowErrorText(error))
-        }
-      }
-      entry.contributionDisposer = undefined
-    }
-
-    /**
-     * Register the native row. It is visible by default; a confirmed Host
-     * command of the same name disposes it so DSH's candidate synthesis never
-     * sees both.
-     */
-    function ensureWorkflowContribution(entry) {
-      if (entry.disposed || entry.contributionDisposer !== undefined) return
-      if (!entry.commandUi || entry.hostCommand === true) return
-      try {
-        entry.contributionDisposer = entry.commandUi.register({
-          name: WORKFLOW_COMMAND_NAME,
-          label: () => WORKFLOW_COMMAND_LABEL,
-          description: () => WORKFLOW_COMMAND_DESCRIPTION,
-          icon: WorkflowCommandIcon,
-          available: () => workflowEntryActive(),
-          ui: {
-            kind: 'action',
-            run: (session) => {
-              if (!workflowEntryActive()) return
-              if (workflowHasAttachments(session.sessionId)) {
-                workflowNotify(session.sessionId, 'error', '工作流命令不支持附件，请先移除附件。')
-              }
-              // Do not send on the pick/bare-enter gesture: prefill the command
-              // and let the user type the requirement.
-              if (enterWorkflowInputMode(session.sessionId)) return
-              void startWorkflowFromClient(session.sessionId, '').catch((error) => {
-                workflowNotify(session.sessionId, 'error', workflowErrorText(error))
-              })
-            },
-          },
-        })
-        console.info('[dynamic-workflow] native command row registered')
-      } catch (error) {
-        console.error('[dynamic-workflow] native command row registration failed', error)
-      }
-    }
-
-    /**
-     * Register the argument/claim source independently of the catalog probe.
-     * A Host command of the same name is matched by the command source first,
-     * and `workflowSourceReady` turns this source inert when one is confirmed.
-     */
     function ensureWorkflowSource(entry) {
       if (entry.disposed || entry.sourceDisposer !== undefined) return
-      if (!entry.inputTriggers || !entry.sessions) return
-      try {
-        entry.sourceDisposer = entry.inputTriggers.registerSource({
-          trigger: '/',
-          name: WORKFLOW_DEFINITION_ID,
-          showGroupTitle: false,
-          order: 1,
-          candidates: async () => [],
-          matchSpace(session, token) {
-            if (!workflowSourceReady()) return undefined
-            const spelling = workflowSpelling(token)
-            return spelling === undefined ? undefined : { claim: workflowClaim(session, spelling) }
-          },
-          async matchEnter(session, line, signal, envelope) {
-            if (!workflowSourceReady()) return undefined
-            const parsed = parseWorkflowLine(line)
-            if (parsed === undefined) return undefined
-            if (envelope && envelope.attachments > 0) throw new Error('工作流命令不支持附件。')
-            if (parsed.request === '' && enterWorkflowInputMode(session.sessionId)) {
-              // A bare Enter should open the input, not send an empty request.
-              return 'handled'
-            }
-            // Claim the line instead of returning 'handled': the composer then
-            // extracts the args, commits (clears) the draft on success, and
-            // keeps it on failure — the native command transaction.
-            return { claim: workflowClaim(session, parsed.token) }
-          },
-          async matchClaim(session, token, signal) {
-            if (!workflowSourceReady()) return undefined
-            const spelling = workflowSpelling(token)
-            return spelling === undefined ? undefined : workflowClaim(session, spelling)
-          },
-        })
-        console.info('[dynamic-workflow] workflow argument source registered')
-      } catch (error) {
-        entry.sourceDisposer = undefined
-        console.error('[dynamic-workflow] workflow argument source registration failed', error)
-      }
+      if (!entry.inputTriggers || !entry.sessions || !entry.commands) return
+      // A separate slash source uses the same menu renderer without entering
+      // DSH's Host/contribution name merge, where a stale Host row can throw.
+      entry.sourceDisposer = entry.inputTriggers.registerSource({
+        trigger: '/',
+        name: WORKFLOW_DEFINITION_ID,
+        showGroupTitle: false,
+        order: 1,
+        warm(session) {
+          workflowCatalog(entry, session.sessionId)
+        },
+        async candidates(session, request) {
+          if (request.position !== 'leading') return []
+          const query = request.query.trim().toLowerCase()
+          if (!WORKFLOW_COMMAND_NAME.includes(query) && !WORKFLOW_COMMAND_LABEL.includes(query)) return []
+          if (await workflowEntryOwner(entry, session.sessionId, request.signal) !== true) return []
+          return [{
+            name: WORKFLOW_COMMAND_NAME,
+            label: WORKFLOW_COMMAND_LABEL,
+            description: WORKFLOW_COMMAND_DESCRIPTION,
+            icon: WorkflowCommandIcon,
+          }]
+        },
+        onPick({ session }) {
+          if (!workflowClientOwns(entry, session.sessionId)) return undefined
+          if (workflowHasAttachments(session.sessionId)) {
+            workflowNotify(session.sessionId, 'error', '工作流命令不支持附件，请先移除附件。')
+            return 'handled'
+          }
+          // The composer applies a guarded text replacement to the picked span.
+          // If the editor is gone or the span is stale, it leaves the draft alone.
+          return { text: '/' + WORKFLOW_COMMAND_NAME + ' ' }
+        },
+        matchSpace(session, token) {
+          const spelling = workflowSpelling(token)
+          if (spelling === undefined || !workflowClientOwns(entry, session.sessionId)) return undefined
+          return { claim: workflowClaim(session, spelling) }
+        },
+        async matchEnter(session, line, signal, envelope) {
+          const parsed = parseWorkflowLine(line)
+          if (parsed === undefined) return undefined
+          const clientOwns = await workflowEntryOwner(entry, session.sessionId, signal)
+          if (signal?.aborted || entry.disposed || clientOwns === false) return undefined
+          if (clientOwns === undefined) throw new Error('工作流命令目录暂不可用，请重试。')
+          if (envelope && envelope.attachments > 0) throw new Error('工作流命令不支持附件。')
+          if (parsed.request === '' && enterWorkflowInputMode(session.sessionId)) return 'handled'
+          return { claim: workflowClaim(session, parsed.token) }
+        },
+        async matchClaim(session, token, signal) {
+          const spelling = workflowSpelling(token)
+          if (spelling === undefined || await workflowEntryOwner(entry, session.sessionId, signal) !== true) return undefined
+          return workflowClaim(session, spelling)
+        },
+      })
     }
 
-    function applyHostCommand(entry, hostCommand) {
-      if (entry.disposed) return
-      entry.hostCommand = hostCommand
-      if (hostCommand) {
-        disposeWorkflowContribution(entry)
-        console.info('[dynamic-workflow] Host slash command owns the menu row; native row disabled')
-        return
-      }
-      ensureWorkflowContribution(entry)
+    function workflowClientOwns(entry, sessionId) {
+      const binding = workflowBinding(sessionId)
+      return !entry.disposed && entry.catalogs.get(binding?.session)?.clientOwns === true
+    }
+
+    function invalidateWorkflowCatalogs(entry) {
+      const previous = entry.catalogGeneration
+      entry.catalogs = new WeakMap()
+      entry.catalogGeneration = new AbortController()
+      previous.abort()
     }
 
     function disposeWorkflowEntry(entry) {
       entry.disposed = true
-      disposeWorkflowContribution(entry)
-      if (typeof entry.sourceDisposer === 'function') {
-        try {
-          entry.sourceDisposer()
-        } catch (error) {
-          console.warn('[dynamic-workflow] workflow argument source disposal failed: ' + workflowErrorText(error))
-        }
-      }
-      entry.sourceDisposer = undefined
-      clearWorkflowSessionWatch(entry)
-      if (typeof entry.listUnsubscribe === 'function') {
-        try { entry.listUnsubscribe() } catch { /* already disposed */ }
-      }
-      if (typeof entry.remoteUnsubscribe === 'function') {
-        try { entry.remoteUnsubscribe() } catch { /* already disposed */ }
-      }
-      entry.listUnsubscribe = undefined
-      entry.remoteUnsubscribe = undefined
+      entry.catalogGeneration.abort()
+      entry.sourceDisposer?.()
+      for (const unsubscribe of entry.unsubscribes) unsubscribe()
       if (workflowEntry === entry) workflowEntry = undefined
     }
 
     function installWorkflowEntry(ctx) {
-      // A hot reload without a Cordis effect must not leave a same-name
-      // contribution/source behind: DSH rejects duplicate registrations.
       if (workflowEntry !== undefined) disposeWorkflowEntry(workflowEntry)
       const entry = {
-        commandUi: undefined,
         inputTriggers: undefined,
         sessions: undefined,
         remote: undefined,
-        hostCommand: undefined,
+        commands: undefined,
+        catalogs: new WeakMap(),
+        catalogGeneration: new AbortController(),
         disposed: false,
-        refreshing: false,
-        pending: false,
-        contributionDisposer: undefined,
         sourceDisposer: undefined,
-        listUnsubscribe: undefined,
-        remoteUnsubscribe: undefined,
-        sessionUnsubscribe: undefined,
-        watchedSessionId: undefined,
+        unsubscribes: [],
       }
       workflowEntry = entry
 
-      const attach = (key) => {
+      const attach = (service, key = service) => {
         const onReady = (inner) => {
           if (entry.disposed) return
-          const value = inner && inner[key] !== undefined
-            ? inner[key]
-            : inner && typeof inner.get === 'function'
-              ? inner.get(key)
-              : undefined
+          const value = inner?.get?.(service) ?? inner?.[service]
           if (value === undefined || entry[key] === value) return
+          invalidateWorkflowCatalogs(entry)
           entry[key] = value
-          if (key === 'sessions') {
-            const list = entry.sessions && entry.sessions.list
-            if (list && typeof list.subscribe === 'function' && typeof entry.listUnsubscribe !== 'function') {
-              // Only an undecided ownership needs another probe; later Host
-              // command changes arrive through `commands/change`.
-              const off = list.subscribe(() => {
-                if (entry.hostCommand === undefined) scheduleWorkflowEntryRefresh(ctx, entry)
-              })
-              entry.listUnsubscribe = typeof off === 'function' ? off : undefined
+          if (key === 'remote' && typeof value.$on === 'function') {
+            const invalidate = () => invalidateWorkflowCatalogs(entry)
+            for (const event of ['commands/change', 'agent-preset/selected']) {
+              const off = value.$on(event, invalidate)
+              if (typeof off === 'function') entry.unsubscribes.push(off)
             }
           }
-          if (key === 'remote' && typeof entry.remote.$on === 'function' && typeof entry.remoteUnsubscribe !== 'function') {
-            const off = entry.remote.$on('commands/change', () => scheduleWorkflowEntryRefresh(ctx, entry))
-            entry.remoteUnsubscribe = typeof off === 'function' ? off : undefined
-          }
           ensureWorkflowSource(entry)
-          // The row is visible before the catalog answers; the probe only
-          // hides it when a same-name Host command is confirmed.
-          ensureWorkflowContribution(entry)
-          if (entry.sessions && entry.remote) scheduleWorkflowEntryRefresh(ctx, entry)
         }
         try {
-          if (typeof ctx.inject === 'function') {
-            ctx.inject([key], onReady)
-          } else if (typeof ctx.get === 'function') {
-            const value = ctx.get(key)
-            if (value !== undefined) onReady({ [key]: value })
-          }
+          if (typeof ctx.inject === 'function') ctx.inject([service], onReady)
+          else if (typeof ctx.get === 'function') onReady(ctx)
         } catch (error) {
           console.warn('[dynamic-workflow] ' + key + ' unavailable: ' + workflowErrorText(error))
         }
       }
 
-      for (const key of ['commandUi', 'inputTriggers', 'sessions', 'remote']) attach(key)
+      for (const key of ['inputTriggers', 'sessions', 'remote']) attach(key)
+      attach('remote.commands', 'commands')
+      if (typeof ctx.on === 'function') {
+        const off = ctx.on('connection/reset', () => invalidateWorkflowCatalogs(entry))
+        if (typeof off === 'function') entry.unsubscribes.push(off)
+      }
       return () => disposeWorkflowEntry(entry)
     }
 
@@ -3143,9 +2980,8 @@ window.__ModuleLoader__.load({
 
         console.info('[dynamic-workflow] client loaded')
 
-        // Native `/workflow` row. It is installed only when the Host command is
-        // absent; the catalog probe above the registration keeps that true
-        // across hot reloads and the `host` menu setting.
+        // The slash source shows a native-looking row in sessions where the
+        // Host catalog does not own the workflow entry.
         try {
           if (typeof ctx.effect === 'function') {
             ctx.effect(() => installWorkflowEntry(ctx), 'dynamic-workflow: native command row')
