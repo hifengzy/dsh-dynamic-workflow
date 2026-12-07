@@ -22,6 +22,7 @@
 - **理由**：DSH 命令处理器「直接作用于 agent、不产生模型消息」；工作流创作必须由主 agent 完成，因此命令的正确职责是**进入创作态**并携带用户需求。菜单行由命令名 + 描述组成，满足「在指令列表增加一项：动态工作流 dynamic workflow」。
 - **影响**：`LoadWorkflowAuthoring` 返回随包分发的作者合约（`assets/AUTHORING.md`），并为本会话置「已加载」标记；五个创作工具未加载即拒绝（PRD FR-301 / AC-510）。
 - **替代方案**：命令直接弹表单收集脚本；与 PRD 的「主 agent 设计拓扑」相悖，放弃。
+- **后续（D28）**：Web 端菜单行改由 Client contribution 提供（图标 + 工作流 + workflow + 短说明）；Host 斜杠命令保留给非 Web 宿主与自定义 `commandName`。
 
 ## D4 确认窗：两阶段工具门控（对话即确认）
 
@@ -201,3 +202,14 @@
 - **理由**：DSH 的 slot chain 是公开的插件扩展点，优先级低于原生提问 composer（0）即可在选举时先命中；`detail` 是 Host↔Client 已有且跨客户端持久化的承载字段，不需要新增 typert Remote 或私有 HTTP 路由。标记最初用 HTML 注释；实机发现 DSH 的 Markdown 渲染会转义原始 HTML，base64 会作为正文显示，因此改成 link-reference 定义（渲染器不显示定义，但原始 `detail` 仍可解析）。base64 避免脚本里的 `-->` 破坏注释，也避免把 JSON 直接暴露在降级 Markdown 里。富 UI 不可用时仍有可读 Markdown，D4 的「对话门控」语义没有被绕开。
 - **影响**：确认问题新增第三个选项「请求修改」；`askConfirmation` 从字符串返回改为 `{ outcome, feedback? }`；`create_workflow` 新增 `purpose`；`phase(name, description?)` 新增可选说明；analyzer 增记 `commandSites` / `artifactSites` / phase `parallel` / 洞所属 stage。命令影响按命令名 + **字面量**参数保守推导，运行时参数明确标注不可预知；同一命令跨阶段混合读写时命令页签显示聚合风险，阶段明细仍按站点展示。
 - **替代方案**：自建 Host↔Client Remote（需代码生成与协议版本管理，成本高）；把全部信息塞进 `intent: plan-review`（原生卡片只显示标题/两行摘要，且最多两个选项）；只优化 Markdown（无法提供页签、展开与固定操作区）。
+
+## D28 命令菜单：Web 原生行 + Host 命令回退
+
+- **原规则**：D3 让 Host 注册 `/workflow`，菜单行只有命令名与 description；文案是「动态工作流 · Dynamic workflow — 用 TypeScript 脚本编排子代理：…」一长串，和 DSH 原生命令（目标、计划、压缩、权限、导出等）的「图标 + 中文标题 + 英文别名 + 右侧短说明」不一致。
+- **新决定**：
+  - DSH 0.2.2-rc.5 只给 6 个 first-party 命令（`goal` / `plan` / `feedback` / `compact` / `permission` / `export`）按 `definitionId` 渲染图标、中文标题与别名；第三方 Host 命令的 descriptor 没有 label/icon 字段，`CommandUiRuntime` 又会在同名的 Host 命令与 client contribution 同时存在时抛冲突。因此 Web 入口改由 Client contribution 提供：`icon`（两源一汇的工作流图形）、`label: 工作流`、`name: workflow`（渲染器自动变成英文别名）、`description: 用脚本编排子代理`（8 字，右对齐）。
+  - 同一个 Client 输入源接管 `/workflow <需求>`、空格 claim、命令 chip 恢复与附件拒绝；它不产生额外的菜单行（`candidates: []`、`showGroupTitle: false`），只在命令源没有匹配时回答。参数路径直接调用 `session.prompt` 发送与 Host 命令相同的作者指令；`test/client.test.mjs` 对 `dist/directive.js` 做逐字比对，避免两处文案漂移。
+  - Host 侧新增 `menuEntry`（`auto` / `client` / `host`）：`auto` 在检测到 `webServer` 时交给 Web 客户端，否则保留 Host 斜杠命令；自定义 `commandName` 继续保留 Host 命令（原生行固定为 `/workflow`），`host` 可强制旧式行。Web 客户端启动时即注册原生行（默认可见）；命令目录探测只负责在确认存在同名 Host 命令（含旧版本没有 `definitionId` 的命令）时移除它，探测失败或挂起不再让整条命令消失；监听 `commands/change` 在热重载时重判。Host 每次启动后通过 `clientModules.rebuilt` 发布当前浏览器 bundle 版本，减少 Host/Client 两半热更新错位。菜单点选和裸 `/workflow` Enter 不直接发送：先把 `/workflow ` 写回输入框并聚焦（不弹提示文案）；带需求回车才提交，空格 claim 的空参数返回「请先输入工作流需求」。
+- **理由**：Client contribution 是 DSH 公开 API 中唯一能给第三方命令提供图标、中文标题和别名的路径；Host 命令保留给非 Web 宿主与自定义命令名，保证 `/workflow` 仍能在 TUI/headless 使用。菜单行是纯展示层，参数与创作语义仍复用同一份 directive。
+- **影响**：Web 下 `/workflow` 不再写 `command/run` / `command/done` 生命周期节点，启动表现为一条用户消息；非 Web 宿主与 `menuEntry: host` 行为不变。`dsh.client.inject` 增加 `dsh-client-ui-commands` 与 `dsh-client-ui-input-trigger`；设置面板从 6 项变为 7 项；`npm test` 85 项通过，`npm run typecheck` 通过。Web 原生行的实机视觉验收需要重启 App/重载行并刷新页面，尚未在本次会话完成。
+- **替代方案**：给 DSH 上游提 `CommandDefinition.presentation`（0.2.2-rc.5 与 0.2.3-alpha.4 均无此字段）；用私有字段隐藏 Host 行（跨版本易碎，放弃）；只缩短 description（无法满足图标/中文标题/英文别名三项，放弃）。

@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Dynamic workflow",
-    "description": "Turns a requirement into a deterministic TypeScript orchestration script and runs it: compile diagnostics, phase graph, world.run command set and the full script go through a confirmation gate, then the run fans out real subagent sessions in the background and reports back when it settles. Includes a replay journal, typed holes you fill while the run keeps going, and settings for the command name, confirmation mode, concurrency and notifications.",
+    "description": "Turns a requirement into a deterministic TypeScript orchestration script and runs it: compile diagnostics, phase graph, world.run command set and the full script go through a confirmation gate, then the run fans out real subagent sessions in the background and reports back when it settles. Includes a replay journal, typed holes you fill while the run keeps going, and settings for the native Web row or Host command, the command name, confirmation mode, concurrency and notifications.",
     "detail": "docs/DETAIL.md"
   },
   "command": {

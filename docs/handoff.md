@@ -7,7 +7,7 @@
 - 第一版能力：`/workflow` 斜杠命令 → 作者合约加载 → `create_workflow` 编译（strict + facade 单源 + 15 类静态诊断）→ 确认（问题卡片或对话确认）→ 后台 job 运行（真实子代理、`world.run`、`files`/`git`、`report`、`artifact.file/markdown`、`phase`、`log`、`channel`/`future`）→ 落定通知；运行中 `fill_workflow_hole` 生长（同 run、journal 重放）；运行面板（输入框药丸：阶段时间轴/责任人 chip/阶段详情右侧标签页/artifact 清单/折叠 log，数据来自 client jobs 服务与带标签进度行）、`eval_workflow_snippet` 试车台、`save_workflow`/`list_saved_workflows` 保存库（含 `create_workflow {saved}`）、`amend_workflow` 修订（前代 superseded、导入缓存、新 run id + `resumedFrom`、`script_unchanged`、原地调参）；escalation（`escalate_workflow_question` / `resolve_workflow_question`、三次上限、无超时、快照兜底）；`get/list/resume/stop` 查询与控制；插件详情页设置面板（6 个实时设置项）。
 - 决策落定：`docs/decisions-mvp.md`（D1–D14）记录技术栈、确认窗、沙箱、journal、存储、子代理、通知、设置项与 MVP 边界；决策日志追加 D-003。
 - 覆盖表：`docs/mvp-coverage.md` 逐条对照 PRD 的 FR/UI/NFR/AC，明确 ✔ / ◐ / ✗。
-- 验证：`npm test` 现为 68 项全通过（含编译诊断、journal 重放、hole、artifact、宿主闭环、amend/escalation、阶段时间轴与阶段详情）；实机冒烟结果见下节。
+- 验证：`npm test` 现为 85 项全通过（含编译诊断、journal 重放、hole、artifact、宿主闭环、amend/escalation、阶段时间轴与阶段详情、原生命令行与入口回退）；`npm run typecheck` 通过；实机冒烟结果见下节。
 
 ## 实机验证
 
@@ -110,3 +110,13 @@
 - 修复：机器标记改为 **Markdown link reference definition**：`[dwfconfirmation]: dwf-confirmation:v1:<base64>`。DSH 渲染器对 `definition` 节点明确返回 `null`（与 `footnoteDefinition` 同），定义不会出现在正文；富 composer 仍从原始 `detail` 解析。旧 HTML 注释形式保留只读兼容解析，客户端也可接管旧 pending 卡片。
 - 验证：新增/更新测试断言新 detail 不含 `<!-- dwf-confirmation`、含隐藏 link 定义，旧格式仍可解析；`npm test` 73/73、typecheck 通过。富 composer 逻辑无变化。
 - 仍待实机：重启 App/重载客户端后，用新的小脚本确认降级卡片正文不再出现 base64；旧 pending 卡片由新 client 接管后也应显示富弹窗。
+
+## 原生命令行（2026-12-07）
+
+- 需求：`/` 菜单的工作流入口要和 DSH 原生命令一致——左侧图标、中文标题「工作流」、英文别名 `workflow`、右侧 ≤20 字说明。
+- 根因：DSH 0.2.2-rc.5 的客户端只给 6 个 first-party `definitionId` 渲染 label/alias/icon（`presentation.ts` 的 `HOST_FACES`）；第三方 Host 命令的 descriptor 没有这些字段，且 client contribution 与同名 Host 命令在 `candidates` 合成时直接抛冲突。
+- 实现：Web carrier 存在时 Host 不再注册斜杠命令；`client.js` 用 `commandUi.register` 提供图标 + `工作流` + `workflow` + `用脚本编排子代理`（8 字），并注册一个不产生菜单行的 `/` 输入源接管 `/workflow <需求>`、空格 claim、chip 恢复与附件拒绝，参数路径调用 `session.prompt` 发送同一份 directive。Host 命令保留给非 Web、自定义 `commandName` 与 `menuEntry: host`；新增 `menuEntry` 设置（auto/client/host）。
+- 防漂移：directive 抽到 `src/directive.ts`；`client.js` 保留逐字副本，`test/client.test.mjs` 直接比较两者（含空需求）。客户端启动时即注册原生行（默认可见）；探测命令目录只用于在确认同名 Host 命令（含旧版本无 `definitionId` 的行）时移除行，探测失败/挂起不再让命令消失；监听 `commands/change` 重判。Host 启动后通过 `clientModules.rebuilt` 发布当前浏览器 bundle 版本。
+- 验证：`npm run typecheck` 通过；`npm test` 85/85 通过（新增入口决策矩阵、Web 无 Host 命令、原生行 face、参数解析/claim/directive 对拍、旧 Host 命令回退）。**实机诊断（2026-12-07 14:04–14:12）**：Host 热更新先移除了旧斜杠命令，而浏览器仍运行旧 `client.js`（没有原生行），菜单里因此完全没有入口。重载插件行后新客户端已加载并完成 commandUi 注册（调试期标记已清理）；原生行默认可见的修复已生效。**待确认**：重新打开 `/` 菜单核对图标、标题、别名与右对齐说明。
+- 输入模式修复（2026-12-07）：菜单点选或裸 `/workflow` Enter 原先会立即发送空需求指令；现改为先把 `/workflow ` 写回输入框并聚焦，带需求回车才提交；空格 claim 的空参数返回「请先输入工作流需求」。点选与裸 Enter 只预填输入框，不弹提示文案。`test/client.test.mjs` 覆盖点选不发送、裸 Enter 进入输入模式、空 claim 拒绝与带需求提交；`npm test` 85/85、typecheck 通过。
+- 取舍：Web 下 `/workflow` 不再写 `command/run` / `command/done` 生命周期节点，启动表现为一条用户消息；非 Web 与 `menuEntry: host` 保持旧行为。自定义 `commandName` 仍走 Host 行（原生行固定 `/workflow`）。

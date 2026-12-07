@@ -2,35 +2,22 @@
  * Plugin entry: the /workflow entry point, the authoring tools, and the engine.
  *
  * The plugin registers only what this Host profile can serve: the command
- * surface and the tool surface. Everything user-visible about the run is
+ * surface (or defers it to the Web client's native row) and the tool surface.
+ * Everything user-visible about the run is
  * pushed through the job completion notice or a follow-up message, so the
  * model never has to poll.
  */
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
 import { setting } from './config.js';
+import { decideCommandEntry, directive, WORKFLOW_COMMAND_DESCRIPTION, WORKFLOW_COMMAND_NAME, WORKFLOW_DEFINITION_ID, } from './directive.js';
 import { AskRegistry } from './engine/escalation.js';
 import { WorkflowService } from './engine/service.js';
-import { askSubagent, notifyOwner, progressSinks, renderNotice, service as getService } from './harness.js';
+import { askSubagent, notifyOwner, progressSinks, renderNotice, service } from './harness.js';
 import { registerWorkflowTools } from './tools.js';
 export const name = 'dynamic-workflow';
 /** Services required for activation; optional ones are read through `ctx.get()`. */
 export const inject = ['tools', 'commands', 'workingDirectory', 'subagents'];
 export { Config } from './config.js';
-function directive(request) {
-    const goal = request.trim() === '' ? '（用户没有写需求；先用一句话问清要做什么，再继续。）' : request.trim();
-    return [
-        '用户通过 `/workflow` 触发了动态工作流。',
-        '',
-        `需求：${goal}`,
-        '',
-        '按以下顺序执行：',
-        '1. 调用 `load_workflow_authoring` 加载作者合约。未加载时创作工具会拒绝执行。',
-        '2. 依据合约 §2 设计子代理拓扑：彼此独立的条目并行（`map` 内 `agent()`），需要统一口径的打分/排序共享同一子代理；名字用会话语言、run 内唯一；凡能由命令裁决的检查用 `world.run` 读退出码。为每个 `phase()` 写一句话说明，并给 `create_workflow` 传 `purpose`。',
-        '3. 用 `create_workflow` 提交脚本。第一次可内联 `script`；若返回编译诊断，编辑草稿文件后以 `path` 重新提交，不要重发全文。',
-        '4. 编译干净后把确认载荷（任务概览、影响与权限、阶段计划、命令与脚本）给用户看，得到明确同意后才让运行开始；宿主提供问题卡片时会直接问你。用户选择「请求修改」时，按返回的修改意见编辑草稿后重新提交，不要启动运行。',
-        '5. 运行在后台，完成会自动通知；不要轮询。运行中需要生长脚本时用 `fill_workflow_hole`，需要看现场时用 `get_workflow_run`。',
-    ].join('\n');
-}
 export function apply(ctx, config) {
     const harness = ctx;
     const loadedContracts = new Set();
@@ -67,34 +54,102 @@ export function apply(ctx, config) {
     };
     /** Which run/ask each child agent is serving, so escalation can find its run. */
     const escalations = new AskRegistry();
-    const service = new WorkflowService(adapter);
-    harness.effect(() => () => service.dispose());
+    const workflowService = new WorkflowService(adapter);
+    harness.effect(() => () => workflowService.dispose());
     // This plugin owns its settings page; do not let the Host generate a second one.
-    const settings = getService(harness, 'settings');
+    const settings = service(harness, 'settings');
     try {
         settings?.configure({ auto: false }, harness.fiber);
     }
     catch {
         // Older Hosts without the setting policy keep the auto behaviour.
     }
-    registerWorkflowTools(harness, config, service, escalations, {
+    registerWorkflowTools(harness, config, workflowService, escalations, {
         loaded: (agentId) => loadedContracts.has(agentId),
         mark: (agentId) => loadedContracts.add(agentId),
     });
-    const command = setting(config.commandName, 'workflow').replace(/[^a-z0-9_-]/g, '') || 'workflow';
-    harness.commands.register({
-        name: command,
-        description: '动态工作流 · Dynamic workflow — 用 TypeScript 脚本编排子代理：编译诊断、确认窗、后台运行与完成通知。描述需求即可开始。',
-        input: { hint: '<需求>' },
-        async handler(invocation) {
-            if (invocation.agent === undefined)
-                return { kind: 'error', text: '这个命令需要一个会话才能启动工作流。' };
-            const message = createUserMessage({
-                content: [{ type: 'text', text: directive(invocation.rawInput ?? '') }],
-                source: { kind: 'user' },
+    // A Host reload can compose the client graph before the new browser bundle
+    // is picked up. Publishing the current artifact revision lets the client HMR
+    // transport swap the plugin in pages that are already open.
+    publishClientBundle(harness);
+    const commandName = setting(config.commandName, WORKFLOW_COMMAND_NAME).replace(/[^a-z0-9_-]/g, '') || WORKFLOW_COMMAND_NAME;
+    const menuEntry = setting(config.menuEntry, 'auto');
+    const webHost = service(harness, 'webServer') !== undefined;
+    const entry = decideCommandEntry({ menuEntry, commandName, webHost });
+    if (entry.clientEntry) {
+        // The Web client renders the native row (icon + 工作流 + workflow) and
+        // queues the same directive itself. Registering the Host command too would
+        // collide with that client contribution.
+        console.info(`[dynamic-workflow] Web client owns /${commandName} (${entry.reason}); no Host command registered`);
+    }
+    else {
+        const dispose = harness.commands.register({
+            definitionId: WORKFLOW_DEFINITION_ID,
+            name: commandName,
+            description: WORKFLOW_COMMAND_DESCRIPTION,
+            input: { hint: '<需求>' },
+            async handler(invocation) {
+                if (invocation.agent === undefined)
+                    return { kind: 'error', text: '这个命令需要一个会话才能启动工作流。' };
+                const message = createUserMessage({
+                    content: [{ type: 'text', text: directive(invocation.rawInput ?? '') }],
+                    source: { kind: 'user' },
+                });
+                invocation.agent.followup(message);
+                return { kind: 'success', text: '已进入动态工作流创作态：先加载作者合约，再设计拓扑并提交脚本。' };
+            },
+        });
+        console.info(`[dynamic-workflow] /${commandName} registered on the Host (${entry.reason})`);
+        // A Web carrier may compose after this plugin started. Once it exists, the
+        // client row is available and the Host command must step aside.
+        if (menuEntry !== 'host' && commandName === WORKFLOW_COMMAND_NAME) {
+            whenService(harness, 'webServer', () => {
+                dispose();
+                console.info('[dynamic-workflow] Web carrier appeared; the Host command now defers to the client row');
             });
-            invocation.agent.followup(message);
-            return { kind: 'success', text: '已进入动态工作流创作态：先加载作者合约，再设计拓扑并提交脚本。' };
-        },
-    });
+        }
+    }
+}
+/** Browser package whose bundle this Host half ships. */
+const CLIENT_PACKAGE_NAME = 'dsh-dynamic-workflow';
+/**
+ * Publish the current browser bundle revision to the client module registry.
+ *
+ * The registry composes rows while this plugin starts; the macrotask lets that
+ * reconciliation finish before the revision is captured. Hosts without the
+ * client module registry (non-Web profiles) simply skip this.
+ */
+function publishClientBundle(ctx) {
+    const clientModules = service(ctx, 'clientModules');
+    if (clientModules === undefined)
+        return;
+    const timer = setTimeout(() => {
+        try {
+            const rev = clientModules.rebuilt(CLIENT_PACKAGE_NAME);
+            if (rev !== undefined)
+                console.info(`[dynamic-workflow] client bundle ${rev} published`);
+        }
+        catch (error) {
+            console.warn('[dynamic-workflow] client bundle publish failed', error);
+        }
+    }, 0);
+    ctx.effect(() => () => { clearTimeout(timer); });
+}
+/**
+ * Run one callback when an optional Host service appears.
+ *
+ * The structural {@link HarnessContext} intentionally exposes only the
+ * services the engine needs; newer Hosts carry Cordis's `inject` and older
+ * fakes do not. Property access itself can throw under Cordis's injection
+ * guard, so the lookup stays inside the try.
+ */
+function whenService(ctx, key, callback) {
+    try {
+        const inject = ctx.inject;
+        if (typeof inject === 'function')
+            inject.call(ctx, [key], callback);
+    }
+    catch {
+        // A Host without inject keeps the startup decision.
+    }
 }

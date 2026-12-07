@@ -12,6 +12,7 @@
 ## 当前工程事实
 
 - 交付形态：DSH bundle `dsh-dynamic-workflow`（`package.json` 的 `dsh.bundle.patch` + `dsh.client`）。源码 `src/`（TypeScript），构建产物 `dist/` 入库；`npm run build` 构建，`npm test` 跑引擎与宿主胶合层测试。
+- 命令入口：Web 用 Client 原生行（工作流图标 + `工作流` + `workflow` + 短说明），非 Web 用 Host `/workflow`；`menuEntry`（auto/client/host）控制，自定义 `commandName` 保留 Host 行（D28）。
 - 运行时依赖：`typescript`（编译用户脚本）、`@deepseek-ai/dsh-tools`、`@deepseek-ai/dsh-llm`、`@deepseek-ai/schemastery`；插件以本地目录 `link:` 安装，因此 `node_modules/` 与 `dist/` 必须先就绪。
 - 关键资产：`assets/facade.d.ts` 是编译器与文档共用的唯一 facade 声明（NFR-201）；`assets/AUTHORING.md` 是作者合约（带合约版本，`load_workflow_authoring` 加载）。
 - 脚本规格：TypeScript `strict`（关闭 `noUncheckedIndexedAccess`），禁用 `Date.now()` / `Math.random()` / `new Date()` / `fetch` / `fs` / `process` 等不确定或越权原语（主文档第 2 章）。

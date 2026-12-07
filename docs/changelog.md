@@ -69,3 +69,11 @@
 - **原因**：确认窗的核心不是展示全部原文，而是让用户按「理解任务 → 了解影响 → 检查计划 → 按需审查脚本 → 批准执行」的顺序完成决策；影响与权限必须从命令语义保守推导，不能把未知命令断言为会修改。用 chain composer + `detail` 标记避免新增私有 Host↔Client wire，也保留 CLI/headless 的降级路径。
 - **影响**：`src/engine/confirmation.ts`（新增）、`types.ts`、`analyzer.ts`、`service.ts`、`tools.ts`、`harness.ts`、`client.js`、`assets/facade.d.ts`、`assets/AUTHORING.md`；确认问题新增第三个选项「请求修改」，`askConfirmation` 返回结构化 decision；PRD 新增 UI-452–459 并更新 AC-502。测试从 68 项增至 73 项（新增结构化卡片、phase 说明/并行/站点、请求修改、composer 解析/渲染）。
 - **相关**：UI-409–412、UI-452–459、AC-502；任务 `confirmation-ui-redesign`；实机复验见 [handoff.md](handoff.md) 的「结构化确认窗（2026-12-05）」。
+
+## D-008 · 2026-12-07 · 命令菜单改为 Web 原生行（图标 + 工作流 + workflow + 短说明）
+
+- **原规则**：`/` 菜单里的工作流入口由 Host 注册的斜杠命令生成，行内容是 `workflow` + 一长串「动态工作流 · Dynamic workflow — 用 TypeScript 脚本编排子代理：…」；DSH 只给 6 个 first-party 命令按 `definitionId` 渲染图标、中文标题与英文别名，第三方 Host 命令没有这个面。
+- **新决定**：Web carrier 存在时不再注册 Host 斜杠命令，改由 Client contribution 提供菜单行：工作流图形图标、`工作流` 标题、`workflow` 英文别名、8 字说明「用脚本编排子代理」（菜单渲染器右对齐）。同一 Client 输入源接管 `/workflow <需求>`、空格 claim、命令 chip 恢复和附件拒绝，调用 `session.prompt` 发送与 Host 命令相同的作者指令；`test/client.test.mjs` 逐字比对 directive，防止两处文案漂移。Host 命令保留给非 Web 宿主、自定义 `commandName` 与 `menuEntry: host`；新增 `menuEntry` 设置（auto/client/host）。Client 启动时即注册原生行（默认可见）；目录探测只负责在确认同名 Host 命令（包括旧版本没有 `definitionId` 的行）时移除它，探测失败/挂起不再让命令消失；监听 `commands/change` 重判。Host 启动后通过 `clientModules.rebuilt` 发布当前浏览器 bundle 版本。菜单点选/裸 Enter 改为先写回 `/workflow ` 并聚焦输入框，等用户输入需求；带需求回车才提交，空参数 claim 返回提示。
+- **原因**：这是 DSH 0.2.2-rc.5 公开 API 中唯一能给第三方命令加图标/中文标题/别名的方式；Client contribution 与同名 Host 命令不能共存，必须由 Host 让位。把启动语义保留为同一份 directive，避免视觉改动改变创作流程。
+- **影响**：Web 下 `/workflow` 不再产生 `command/run` / `command/done` 生命周期节点，启动表现为一条用户消息；非 Web 宿主与 `menuEntry: host` 不变。设置面板 6 → 7 项；`dsh.client.inject` 增加 commands/input-trigger；`npm test` 85 项、`npm run typecheck` 通过；原生行的实机视觉验收待重启 App/重载行并刷新页面。
+- **相关**：UI-401、D28、D3；验证见 [handoff.md](handoff.md) 的「原生命令行（2026-12-07）」。

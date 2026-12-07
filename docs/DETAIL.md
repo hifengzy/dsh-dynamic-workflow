@@ -4,7 +4,7 @@ Deterministic TypeScript orchestration over real subagent sessions, built as a D
 
 ## What it does
 
-- **`/workflow <goal>`** puts the agent into authoring mode: it loads the bundled authoring contract, designs a subagent topology, and submits a script.
+- **`/workflow <goal>`** puts the agent into authoring mode: it loads the bundled authoring contract, designs a subagent topology, and submits a script. In the Web client the menu entry is a native-looking row (workflow glyph, 工作流, workflow, short summary); other hosts keep the Host command.
 - **`create_workflow`** type-checks the script against the workflow facade (`strict`, no `process`/`fetch`/`Date.now()`/`Math.random()`), extracts what the user is approving (phase graph, `world.run` command set, artifact ids, holes), and stops at a confirmation gate. Nothing runs before approval.
 - **Background run**: after approval the run executes in the background as a DSH job; phase lines, `log()` lines and `report()` items stream into the job output, and settlement arrives as the job completion notice — the agent never polls.
 - **`fill_workflow_hole`** grows the script mid-run: the body is spliced at the hole site, and the same run restarts against the grown script while settled asks, file reads and commands replay from the journal at zero model cost.
@@ -21,7 +21,7 @@ Deterministic TypeScript orchestration over real subagent sessions, built as a D
 
 ## Settings
 
-The row page on **Plugins** carries the settings, stored as live (volatile) Config fields: the slash command name (applies after the row restarts), the confirmation mode (`dialog` / `chat` / `auto`), maximum subagent concurrency, a default subagent model, settlement notifications, and the authoring-contract gate. Everything except the command name applies to the next call without a restart.
+The row page on **Plugins** carries the settings, stored as live (volatile) Config fields: the command-menu source (`auto` / `client` / `host`; applies after the row restarts), the slash command name (applies after the row restarts), the confirmation mode (`dialog` / `chat` / `auto`), maximum subagent concurrency, a default subagent model, settlement notifications, and the authoring-contract gate. Everything except the menu source and command name applies to the next call without a restart. A custom command name keeps the Host row because the native row is fixed to `/workflow`.
 
 ## Storage and limits
 
