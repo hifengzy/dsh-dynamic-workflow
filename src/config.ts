@@ -14,6 +14,7 @@ export interface VolatileValue<T> {
 
 export interface Config {
   commandName: VolatileValue<string>
+  menuEntry: VolatileValue<'auto' | 'client' | 'host'>
   confirmation: VolatileValue<'dialog' | 'chat' | 'auto'>
   maxConcurrency: VolatileValue<number>
   subagentModel: VolatileValue<string>
@@ -23,11 +24,17 @@ export interface Config {
 
 /**
  * Settings shown for this plugin on its row page. Every field is volatile, so
- * the row page can edit it and reads stay live; `commandName` is only consumed
- * when the plugin starts, so it takes effect after the row is re-enabled.
+ * the row page can edit it and reads stay live; `commandName` and `menuEntry`
+ * are only consumed when the plugin starts, so they take effect after the row
+ * is re-enabled.
  */
 export const Config = z.object({
   commandName: z.string().default('workflow').description('Slash command name (lowercase letters, digits, _ or -). Applies after the plugin restarts.').volatile(),
+  menuEntry: z
+    .union([z.const('auto'), z.const('client'), z.const('host')])
+    .default('auto')
+    .description('auto: a Web carrier renders the native row, other hosts keep the slash command; client: prefer the native Web row; host: always register the slash command. Applies after the plugin restarts.')
+    .volatile(),
   confirmation: z
     .union([z.const('dialog'), z.const('chat'), z.const('auto')])
     .default('dialog')

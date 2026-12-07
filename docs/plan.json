@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "project": "通用动态工作流引擎",
-  "snapshotDate": "2026-12-05",
+  "snapshotDate": "2026-12-07",
   "focusStage": "m2",
   "stages": [
     {
@@ -801,6 +801,29 @@
           "section": "§5.4 AC-502"
         }
       ]
+    },
+
+    {
+      "id": "native-command-row",
+      "track": "interaction",
+      "stage": "m2",
+      "title": "工作流命令菜单行改为原生外观",
+      "summary": "Web 菜单行改为 Client contribution：工作流图标 + 工作流 + workflow + 8 字说明；Host 命令保留给非 Web。",
+      "detail": "DSH 0.2.2-rc.5 只给 first-party 命令渲染 label/alias/icon，第三方 Host 命令没有这个面，且同名 client contribution 会触发 catalog 冲突。实现：Web carrier 存在时 Host 不注册斜杠命令；client.js 注册 commandUi contribution（icon + label 工作流 + name workflow + description 用脚本编排子代理），并注册一个不产生菜单行的 / 输入源接管参数/claim/chip；参数路径调用 session.prompt 发送与 Host 命令相同的 directive，test/client.test.mjs 逐字对拍。Host 保留非 Web、自定义 commandName 与 menuEntry: host 的斜杠命令；新增 menuEntry 设置。npm test 85/85、typecheck 通过；Host 热更新与浏览器旧 bundle 错位导致命令一度消失，已改为原生行默认可见并重载客户端；点选/裸 Enter 改为先写回 `/workflow ` 进入输入模式；待重开 / 菜单核对视觉与输入。",
+      "status": "done",
+      "basis": "documented",
+      "human": {
+        "type": "test",
+        "action": "在真实 DSH 会话的 / 菜单核对工作流原生行并触发一次",
+        "preparation": "重启 App 或在插件管理里关闭再开启 dynamic-workflow 行，然后刷新 Web 页面；打开会话输入 /",
+        "when": "M2 交付前"
+      },
+      "sources": [
+        {
+          "id": "prd",
+          "section": "§4.2 UI-401"
+        }
+      ]
     }
   ],
   "edges": [
@@ -1049,6 +1072,11 @@
     {
       "fromId": "confirmation-ui-redesign",
       "toId": "m2-acceptance",
+      "kind": "flow"
+    },
+    {
+      "fromId": "spec-decisions",
+      "toId": "native-command-row",
       "kind": "flow"
     }
   ]

@@ -4,7 +4,7 @@
 [![license](https://img.shields.io/npm/l/dsh-dynamic-workflow.svg)](LICENSE)
 [![DeepSeek Harness](https://img.shields.io/badge/DeepSeek%20Harness-0.2.2-4c7dff.svg)](https://deepseek.com)
 [![engine](https://img.shields.io/badge/engine-node%3Avm%20sandbox-2e9e5b.svg)](docs/decisions-mvp.md)
-[![tests](https://img.shields.io/badge/tests-62%20passing-2e9e5b.svg)](docs/acceptance.md)
+[![tests](https://img.shields.io/badge/tests-85%20passing-2e9e5b.svg)](docs/acceptance.md)
 
 **English** · [中文](README.zh.md)
 
@@ -17,6 +17,11 @@ you fill while the run keeps going.
 ```
 /workflow 调研这三个 CLI 的取舍，用命令核实版本，最后给我一份对比报告
 ```
+
+In the Web client the `/` menu shows the same native face as DSH's built-in
+commands: a workflow glyph, the Chinese title **工作流**, the English alias
+`workflow`, and a short right-aligned summary. On hosts without the Web client
+the same `/workflow` command remains registered on the Host.
 
 ---
 
@@ -205,9 +210,12 @@ plugin row. A hot reload clears the session's authoring-contract gate — call
 | `resume_workflow_run` / `stop_workflow_run` | stopped lifecycle |
 | `escalate_workflow_question` / `resolve_workflow_question` | mid-run questions from subagents |
 
-Settings live on the plugin row page: `commandName`, `confirmation`
-(`dialog`/`chat`/`auto`), `maxConcurrency`, `subagentModel`, `notifyOnSettle`,
-`authoringGate`.
+Settings live on the plugin row page: `menuEntry` (`auto` / `client` / `host`),
+`commandName`, `confirmation` (`dialog`/`chat`/`auto`), `maxConcurrency`,
+`subagentModel`, `notifyOnSettle`, `authoringGate`. `menuEntry: auto` gives the
+Web client the native row and keeps the Host command for other hosts; a custom
+`commandName` keeps the Host command because the native row is fixed to
+`/workflow`.
 
 ## How it works
 

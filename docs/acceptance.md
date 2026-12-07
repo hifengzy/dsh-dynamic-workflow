@@ -2,7 +2,7 @@
 
 - 规格：[PRD §5.4](PRD-通用动态工作流引擎.md#54-验收标准)。本文件记录每条的执行结果、证据与复验步骤；覆盖状态以 [mvp-coverage.md](mvp-coverage.md) 为准。
 - 环境：macOS，DeepSeek Harness 0.2.2（Web GUI），插件以 `link:` 装入 desktop profile；单元/宿主测试 `node --test test/*.test.mjs`。
-- 最近一次全量：**54/54 通过**（2026-12-01）。
+- 最近一次全量：**85/85 通过**（2026-12-07；`npm run typecheck` 同时通过）。
 
 ## 总表
 

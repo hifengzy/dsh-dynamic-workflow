@@ -50,11 +50,16 @@ function findPill(node) {
   return undefined
 }
 
-function fakeContext({ withJobs = false } = {}) {
+function fakeContext({ withJobs = false, withCommandEntry = false, catalog = [], catalogError, promptFailure } = {}) {
   const registrations = []
   const injected = []
   const tabTypes = []
   const openedTabs = []
+  const commandContributions = []
+  const commandSources = []
+  const prompts = []
+  const drafts = []
+  const notices = []
   const jobs = withJobs
     ? {
         state: { getSnapshot: () => ({ rows: {}, observed: {} }), subscribe: () => () => undefined },
@@ -74,13 +79,73 @@ function fakeContext({ withJobs = false } = {}) {
       return true
     },
   }
+  const sessionFace = {
+    getSnapshot: () => ({ openState: 'open' }),
+    subscribe: () => () => undefined,
+    async prompt(content, mode) {
+      if (promptFailure !== undefined) return promptFailure
+      prompts.push({ content, mode })
+      return { ok: true, value: { accepted: true } }
+    },
+  }
+  const inputFacade = {
+    setDraft(text) {
+      drafts.push(text)
+    },
+    focus() {},
+    notify(level, text) {
+      notices.push({ level, text })
+    },
+    state: { getSnapshot: () => ({ phase: 'plain', attachmentIds: [] }) },
+  }
+  const conversation = { input: { for: () => inputFacade } }
+  const scope = { get: (name) => (name === 'conversation' ? conversation : undefined) }
+  const sessions = {
+    list: {
+      getSnapshot: () => ({ ids: ['session-1'], byId: { 'session-1': { id: 'session-1', origin: undefined } } }),
+      subscribe: () => () => undefined,
+    },
+    binding: (id) => (id === 'session-1' ? { sessionId: 'session-1', session: sessionFace } : undefined),
+    scope: (id) => (id === 'session-1' ? scope : undefined),
+  }
+  const remote = {
+    commands: {
+      list: async () => {
+        if (catalogError !== undefined) throw new Error(catalogError)
+        return { ok: true, value: catalog }
+      },
+    },
+    $on: () => () => undefined,
+  }
+  const commandUi = {
+    register(contribution) {
+      commandContributions.push(contribution)
+      return () => {
+        const index = commandContributions.indexOf(contribution)
+        if (index !== -1) commandContributions.splice(index, 1)
+      }
+    },
+  }
+  const inputTriggers = {
+    registerSource(source) {
+      commandSources.push(source)
+      return () => {
+        const index = commandSources.indexOf(source)
+        if (index !== -1) commandSources.splice(index, 1)
+      }
+    },
+  }
+  const services = {
+    ...(withJobs ? { jobs } : {}),
+    sidebarRight,
+    sidebarRightTabs,
+    ...(withCommandEntry ? { commandUi, inputTriggers, sessions, remote } : {}),
+  }
   const ctx = {
-    get: (name) => (name === 'jobs' ? jobs : name === 'sidebarRight' ? sidebarRight : name === 'sidebarRightTabs' ? sidebarRightTabs : undefined),
+    get: (name) => services[name],
     inject(deps, callback) {
       const inner = {}
-      if (withJobs && deps.indexOf('jobs') !== -1) inner.jobs = jobs
-      if (deps.indexOf('sidebarRightTabs') !== -1) inner.sidebarRightTabs = sidebarRightTabs
-      if (deps.indexOf('sidebarRight') !== -1) inner.sidebarRight = sidebarRight
+      for (const dep of deps) if (services[dep] !== undefined) inner[dep] = services[dep]
       if (Object.keys(inner).length > 0) callback(inner)
       return { dispose: () => undefined }
     },
@@ -95,7 +160,28 @@ function fakeContext({ withJobs = false } = {}) {
       },
     },
   }
-  return { ctx, registrations, injected, tabTypes, openedTabs }
+  if (withCommandEntry) {
+    ctx.effect = (callback) => callback()
+  }
+  return {
+    ctx,
+    registrations,
+    injected,
+    tabTypes,
+    openedTabs,
+    commandContributions,
+    commandSources,
+    prompts,
+    drafts,
+    notices,
+    services,
+    sessionFace,
+  }
+}
+
+/** Let the client's catalog probe (a microtask plus the RPC) settle. */
+function tick() {
+  return new Promise((resolve) => setTimeout(resolve, 0))
 }
 
 test('client module registers the row settings panel', () => {
@@ -125,6 +211,142 @@ test('client module registers the row settings panel', () => {
   assert.equal(tabTypes[0].multiple, true)
 })
 
+test('the native command row carries the icon, Chinese title and English alias', async () => {
+  const contribution = loadClient()
+  const { ctx, commandContributions, commandSources } = fakeContext({ withCommandEntry: true })
+  contribution.module.apply(ctx)
+  await tick()
+  assert.equal(commandContributions.length, 1)
+  const row = commandContributions[0]
+  assert.equal(row.name, 'workflow')
+  assert.equal(row.label(), '工作流')
+  assert.equal(row.description(), '用脚本编排子代理')
+  assert.notEqual(row.label().toLowerCase(), row.name.toLowerCase(), 'label differs from the name, so the alias renders')
+  assert.equal(typeof row.icon, 'function')
+  assert.equal(row.icon({ size: 14 }).type, 'svg')
+  assert.equal(row.available({ sessionId: 'session-1' }), true)
+  assert.equal(commandSources.length, 1)
+  const source = commandSources[0]
+  assert.equal(source.trigger, '/')
+  assert.equal(source.name, 'dsh-dynamic-workflow')
+  assert.equal(source.showGroupTitle, false)
+  assert.equal((await source.candidates({ sessionId: 'session-1' }, { query: '', position: 'inline' })).length, 0)
+})
+
+test('the native row prefills the input and the claim starts the directive', async () => {
+  const contribution = loadClient()
+  const { ctx, commandContributions, commandSources, prompts, drafts, notices } = fakeContext({ withCommandEntry: true })
+  contribution.module.apply(ctx)
+  await tick()
+  commandContributions[0].ui.run({ sessionId: 'session-1' })
+  await tick()
+  assert.equal(prompts.length, 0, 'picking the row must not send immediately')
+  assert.equal(drafts.at(-1), '/workflow ')
+  assert.equal(notices.length, 0, 'picking the row only prefills the composer')
+
+  const source = commandSources[0]
+  const claim = source.matchSpace({ sessionId: 'session-1' }, '/workflow')
+  assert.equal(claim.claim.name, 'workflow')
+  assert.equal(claim.claim.token, '/workflow ')
+  const chinese = source.matchSpace({ sessionId: 'session-1' }, '/工作流')
+  assert.equal(chinese.claim.token, '/工作流 ')
+  assert.equal(
+    await source.matchEnter({ sessionId: 'session-1' }, '/workflow', new AbortController().signal, { attachments: 0 }),
+    'handled',
+  )
+  assert.equal(prompts.length, 0, 'bare Enter opens input mode instead of sending')
+  assert.equal(drafts.at(-1), '/workflow ')
+  assert.equal(notices.length, 0, 'bare Enter opens input mode without a notice')
+  const outcome = await source.matchEnter(
+    { sessionId: 'session-1' },
+    '/workflow 调研 CLI',
+    new AbortController().signal,
+    { attachments: 0 },
+  )
+  assert.equal(typeof outcome.claim.submit, 'function')
+  assert.equal(prompts.length, 0, 'matchEnter claims the line; submit runs it')
+  assert.equal((await claim.claim.submit('', {}, [])).kind, 'error')
+  const settled = await outcome.claim.submit('调研 CLI', {}, [])
+  assert.equal(settled.kind, 'success')
+  assert.equal(prompts.length, 1)
+  assert.match(prompts[0].content[0].text, /调研 CLI/)
+  assert.equal(
+    await source.matchEnter({ sessionId: 'session-1' }, '/workflowx 调研', new AbortController().signal, { attachments: 0 }),
+    undefined,
+  )
+  await assert.rejects(
+    () => source.matchEnter({ sessionId: 'session-1' }, '/workflow 调研', new AbortController().signal, { attachments: 1 }),
+    /不支持附件/,
+  )
+})
+
+test('a registered Host command keeps the native row off', async () => {
+  const contribution = loadClient()
+  const { ctx, commandContributions, commandSources } = fakeContext({
+    withCommandEntry: true,
+    catalog: [{ name: 'workflow', definitionId: 'dsh-dynamic-workflow', description: '用脚本编排子代理' }],
+  })
+  contribution.module.apply(ctx)
+  // The row is visible by default; the catalog answer removes it before the
+  // menu is likely opened.
+  assert.equal(commandContributions.length, 1)
+  await tick()
+  assert.deepEqual(commandContributions, [])
+  // The argument source stays registered but is inert: the command source
+  // matches the Host command first, and this source answers undefined in host
+  // mode.
+  assert.equal(commandSources.length, 1)
+  assert.equal(commandSources[0].matchSpace({ sessionId: 'session-1' }, '/workflow'), undefined)
+})
+
+test('a failed catalog probe keeps the native row', async () => {
+  const contribution = loadClient()
+  const { ctx, commandContributions } = fakeContext({ withCommandEntry: true, catalogError: 'probe failed' })
+  contribution.module.apply(ctx)
+  await tick()
+  assert.equal(commandContributions.length, 1)
+})
+
+test('an older Host command without a definition id still keeps the native row off', async () => {
+  const contribution = loadClient()
+  const { ctx, commandContributions } = fakeContext({
+    withCommandEntry: true,
+    catalog: [{ name: 'workflow', description: 'old description' }],
+  })
+  contribution.module.apply(ctx)
+  await tick()
+  assert.deepEqual(commandContributions, [])
+})
+
+test('the client directive matches the Host directive line for line', async () => {
+  const contribution = loadClient()
+  const { directive } = await import('../dist/directive.js')
+  assert.equal(contribution.module.__workflowDirective('调研 CLI'), directive('调研 CLI'))
+  assert.equal(contribution.module.__workflowDirective(''), directive(''))
+})
+
+test('the native row description fits the right-aligned column', () => {
+  const contribution = loadClient()
+  const row = contribution.module.__workflowCommandRow()
+  assert.equal(row.name, 'workflow')
+  assert.equal(row.label, '工作流')
+  assert.equal(row.definitionId, 'dsh-dynamic-workflow')
+  assert.ok([...row.description].length <= 20)
+})
+
+test('workflow argument parsing accepts only the command token', () => {
+  const contribution = loadClient()
+  const parse = contribution.module.__parseWorkflowLine
+  assert.equal(parse('/workflow').token, '/workflow')
+  assert.equal(parse('/workflow').request, '')
+  assert.equal(parse('/workflow 调研').request, '调研')
+  assert.equal(parse('/workflow\t调研').request, '调研')
+  assert.equal(parse('/工作流 调研').token, '/工作流')
+  assert.equal(parse('/工作流 调研').request, '调研')
+  assert.equal(parse('/workflowx 调研'), undefined)
+  assert.equal(parse('/goal 调研'), undefined)
+})
+
 test('the panel renders fields from the form snapshot and mutates on save', () => {
   const contribution = loadClient()
   const { ctx, registrations } = fakeContext()
@@ -146,7 +368,7 @@ test('the panel renders fields from the form snapshot and mutates on save', () =
   const tree = Panel({ view: 'page', form })
   assert.equal(tree.type, 'div')
   const rows = tree.children.flatMap((child) => (Array.isArray(child) ? child : [child])).filter((child) => child !== null)
-  assert.ok(rows.length >= 7, `expected 6 field rows and a footer, got ${rows.length}`)
+  assert.ok(rows.length >= 8, `expected 7 field rows and a footer, got ${rows.length}`)
 })
 
 test('the run panel registers on the composer dock when the jobs service exists', () => {

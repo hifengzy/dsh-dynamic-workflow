@@ -4,7 +4,7 @@
 [![license](https://img.shields.io/npm/l/dsh-dynamic-workflow.svg)](LICENSE)
 [![DeepSeek Harness](https://img.shields.io/badge/DeepSeek%20Harness-0.2.2-4c7dff.svg)](https://deepseek.com)
 [![engine](https://img.shields.io/badge/engine-node%3Avm%20sandbox-2e9e5b.svg)](docs/decisions-mvp.md)
-[![tests](https://img.shields.io/badge/tests-62%20passing-2e9e5b.svg)](docs/acceptance.md)
+[![tests](https://img.shields.io/badge/tests-85%20passing-2e9e5b.svg)](docs/acceptance.md)
 
 [English](README.md) · **中文**
 
@@ -13,6 +13,8 @@
 ```
 /workflow 调研这三个 CLI 的取舍，用命令核实版本，最后给我一份对比报告
 ```
+
+在 Web 客户端里，`/` 菜单使用与 DSH 原生命令一致的面：工作流图形图标、中文标题「工作流」、英文别名 `workflow`，以及右对齐的短说明。没有 Web 客户端的宿主仍注册同一个 `/workflow` Host 命令。
 
 ---
 
@@ -161,7 +163,7 @@ plugin_manager set_plugin      target=include:dynamic-workflow enabled=true
 | `resume_workflow_run` / `stop_workflow_run` | 停止态生命周期 |
 | `escalate_workflow_question` / `resolve_workflow_question` | 运行中子代理提问与回答 |
 
-设置项在插件行页面：`commandName`、`confirmation`（`dialog`/`chat`/`auto`）、`maxConcurrency`、`subagentModel`、`notifyOnSettle`、`authoringGate`。
+设置项在插件行页面：`menuEntry`（`auto` / `client` / `host`）、`commandName`、`confirmation`（`dialog`/`chat`/`auto`）、`maxConcurrency`、`subagentModel`、`notifyOnSettle`、`authoringGate`。`menuEntry: auto` 在 Web 客户端启用原生行，其他宿主保留 Host 命令；自定义 `commandName` 会保留 Host 行（原生行固定为 `/workflow`）。
 
 ## 工作原理
 

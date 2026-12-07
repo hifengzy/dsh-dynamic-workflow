@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { apply } from '../dist/index.js'
+import { decideCommandEntry } from '../dist/directive.js'
 import { WorkflowService } from '../dist/engine/service.js'
 import { parseConfirmationDetail } from '../dist/engine/confirmation.js'
 
@@ -30,7 +31,10 @@ function fakeContext(workspace, options = {}) {
     commands: {
       register(definition) {
         commands.push(definition)
-        return () => undefined
+        return () => {
+          const index = commands.indexOf(definition)
+          if (index !== -1) commands.splice(index, 1)
+        }
       },
     },
     effect(callback) {
@@ -65,6 +69,15 @@ function fakeContext(workspace, options = {}) {
         return 'workflow-test-1'
       },
     })
+  }
+  if (options.withInject === true) {
+    base.inject = (deps, callback) => {
+      if (deps.includes('webServer') && services.get('webServer') === undefined) {
+        services.set('webServer', {})
+        callback({})
+      }
+      return { dispose: () => undefined }
+    }
   }
   const releases = []
   services.set('subagents', {
@@ -131,6 +144,7 @@ function fakeContext(workspace, options = {}) {
 function makeConfig(initial = {}) {
   const values = {
     commandName: 'workflow',
+    menuEntry: 'auto',
     confirmation: 'chat',
     maxConcurrency: 2,
     subagentModel: '',
@@ -176,7 +190,8 @@ test('apply registers the command and the workflow tools', () => {
   const { ctx, tools, commands } = fakeContext(workspace)
   apply(ctx, CONFIG)
   assert.deepEqual(commands.map((c) => c.name), ['workflow'])
-  assert.match(commands[0].description, /动态工作流/)
+  assert.equal(commands[0].description, '用脚本编排子代理')
+  assert.equal(commands[0].definitionId, 'dsh-dynamic-workflow')
   for (const name of [
     'load_workflow_authoring',
     'create_workflow',
@@ -189,6 +204,71 @@ test('apply registers the command and the workflow tools', () => {
   ]) {
     assert.ok(tools.has(name), `missing tool ${name}`)
   }
+})
+
+test('a Web carrier hands the slash entry to the native client row', () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-host-web-'))
+  const { ctx, services, commands, tools } = fakeContext(workspace)
+  services.set('webServer', {})
+  apply(ctx, makeConfig().config)
+  // No Host command means the client contribution can own the name without a
+  // catalog collision; the tools stay available either way.
+  assert.deepEqual(commands, [])
+  assert.ok(tools.has('create_workflow'))
+})
+
+test('a late Web carrier disposes the Host command', () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'dwf-host-late-web-'))
+  const { ctx, commands } = fakeContext(workspace, { withInject: true })
+  apply(ctx, makeConfig().config)
+  assert.deepEqual(commands, [])
+})
+
+test('menuEntry host and custom command names keep the Host command', () => {
+  const hostWorkspace = mkdtempSync(join(tmpdir(), 'dwf-host-forced-'))
+  const hostCase = fakeContext(hostWorkspace)
+  hostCase.services.set('webServer', {})
+  apply(hostCase.ctx, makeConfig({ menuEntry: 'host' }).config)
+  assert.deepEqual(hostCase.commands.map((command) => command.name), ['workflow'])
+
+  const customWorkspace = mkdtempSync(join(tmpdir(), 'dwf-host-custom-'))
+  const customCase = fakeContext(customWorkspace)
+  customCase.services.set('webServer', {})
+  apply(customCase.ctx, makeConfig({ commandName: 'wf' }).config)
+  assert.deepEqual(customCase.commands.map((command) => command.name), ['wf'])
+})
+
+test('command entry decision matrix', () => {
+  assert.deepEqual(decideCommandEntry({ menuEntry: 'auto', commandName: 'workflow', webHost: true }), {
+    registerHostCommand: false,
+    clientEntry: true,
+    reason: 'web-client',
+  })
+  assert.deepEqual(decideCommandEntry({ menuEntry: 'auto', commandName: 'workflow', webHost: false }), {
+    registerHostCommand: true,
+    clientEntry: false,
+    reason: 'no-web-client',
+  })
+  assert.deepEqual(decideCommandEntry({ menuEntry: 'client', commandName: 'workflow', webHost: true }), {
+    registerHostCommand: false,
+    clientEntry: true,
+    reason: 'forced-client',
+  })
+  assert.deepEqual(decideCommandEntry({ menuEntry: 'host', commandName: 'workflow', webHost: true }), {
+    registerHostCommand: true,
+    clientEntry: false,
+    reason: 'forced-host',
+  })
+  assert.deepEqual(decideCommandEntry({ menuEntry: 'auto', commandName: 'wf', webHost: true }), {
+    registerHostCommand: true,
+    clientEntry: false,
+    reason: 'custom-name',
+  })
+  assert.deepEqual(decideCommandEntry({ menuEntry: 'client', commandName: 'workflow', webHost: false }), {
+    registerHostCommand: true,
+    clientEntry: false,
+    reason: 'no-web-client',
+  })
 })
 
 test('authoring gate, compile diagnostics, confirmation and background run', async () => {

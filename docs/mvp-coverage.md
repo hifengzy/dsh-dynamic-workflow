@@ -92,7 +92,7 @@
 
 | 需求 | 状态 | 说明 |
 | --- | --- | --- |
-| UI-401 显式触发 | ✔ | 斜杠命令，描述行「动态工作流 · Dynamic workflow」 |
+| UI-401 显式触发 | ✔ | Web：`/` 菜单原生行（图标 + 工作流 + workflow + 短说明）；非 Web：`/workflow` Host 命令；自定义命令名保留 Host 行 |
 | UI-402 合约门 | ✔ | |
 | UI-403 保存库优先 | ✔ | `list_saved_workflows` 供主 agent 在重写前先查；工作流以会话语言描述 |
 | UI-404–408 提交/诊断/修复/确认 | ✔ | |
@@ -154,6 +154,6 @@
 | 项 | 状态 | 证据 |
 | --- | --- | --- |
 | 可在 DSH 插件管理里开启/关闭 | ✔ | `plugin_manager` install/remove、行 disable/enable 均 `applied`；关闭后命令与工具随 Cordis 上下文注销（`test/host.test.mjs` 覆盖注册面） |
-| `/` 菜单出现「动态工作流」并可触发 | ✔ | 用户会话实测：菜单行存在；`/workflow <需求>` 进入创作态 |
-| 插件详情页设置项/开关 | ✔ | 行配置箭头 + 6 个 volatile 设置项，可保存并写入 profile `cordis.patch.yml` |
-| 子功能开关落到设置 | ✔ | `authoringGate`、`confirmation`、`maxConcurrency`、`subagentModel`、`notifyOnSettle` 均实时读取；`commandName` 重载后生效 |
+| `/` 菜单出现「工作流」原生行并可触发 | ◐ | 旧 Host 行已由用户会话实测；新客户端已加载并注册（原生行默认可见；点选/裸 Enter 先进入输入模式），face/参数 claim/directive 对拍/旧行回退由 `test/client.test.mjs` 覆盖；待重开 `/` 菜单核对视觉 |
+| 插件详情页设置项/开关 | ✔ | 行配置箭头 + 7 个 volatile 设置项，可保存并写入 profile `cordis.patch.yml` |
+| 子功能开关落到设置 | ✔ | `authoringGate`、`confirmation`、`maxConcurrency`、`subagentModel`、`notifyOnSettle` 均实时读取；`menuEntry` 与 `commandName` 重载后生效 |
