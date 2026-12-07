@@ -1,21 +1,15 @@
 <svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
   <defs>
-    <linearGradient id="dwf-root" x1="18" y1="7" x2="18" y2="15.6" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#7AC2FF"/>
-      <stop offset="1" stop-color="#3E58D6"/>
-    </linearGradient>
-    <linearGradient id="dwf-flow" x1="18" y1="15" x2="18" y2="23" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#7FB7FC"/>
-      <stop offset="1" stop-color="#5269E1"/>
-    </linearGradient>
-    <linearGradient id="dwf-session" x1="18" y1="22.8" x2="18" y2="29" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#7CB7FF"/>
-      <stop offset="1" stop-color="#4A65E8"/>
+    <linearGradient id="dwf-tile" x1="6.5" y1="3" x2="30.5" y2="33" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7CB9FF"/>
+      <stop offset="0.55" stop-color="#5A82F5"/>
+      <stop offset="1" stop-color="#3D5FDE"/>
     </linearGradient>
   </defs>
-  <rect x="13.7" y="7" width="8.6" height="8.6" rx="2.5" fill="url(#dwf-root)"/>
-  <path d="M18 15.5V18.3M10.4 22.8L18 18.3L25.6 22.8M18 18.3V22.8" stroke="url(#dwf-flow)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-  <rect x="7.3" y="22.8" width="6.2" height="6.2" rx="1.9" fill="url(#dwf-session)"/>
-  <rect x="14.9" y="22.8" width="6.2" height="6.2" rx="1.9" fill="url(#dwf-session)"/>
-  <rect x="22.5" y="22.8" width="6.2" height="6.2" rx="1.9" fill="url(#dwf-session)"/>
+  <rect x="2" y="2" width="32" height="32" rx="8.5" fill="url(#dwf-tile)"/>
+  <path d="M18 14.2V17.5M18 17.5L11.9 23.8M18 17.5V22.9M18 17.5L24.1 23.8" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="18" cy="10.3" r="2.9" stroke="#FFFFFF" stroke-width="2.1"/>
+  <circle cx="9.5" cy="26.2" r="2.4" stroke="#FFFFFF" stroke-width="2"/>
+  <circle cx="18" cy="26.2" r="2.4" stroke="#FFFFFF" stroke-width="2"/>
+  <circle cx="26.5" cy="26.2" r="2.4" stroke="#FFFFFF" stroke-width="2"/>
 </svg>
