@@ -8,7 +8,7 @@ import { confirmationDetail } from '../dist/engine/confirmation.js'
  * Load the client half the way the Web module loader does, with a minimal React
  * stand-in, and check the two contributions it promises.
  */
-function loadClient(timers = { setTimeout, clearTimeout }) {
+function loadClient(timers = { setTimeout, clearTimeout }, options = {}) {
   const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
   let contribution
   const window = {
@@ -28,6 +28,10 @@ function loadClient(timers = { setTimeout, clearTimeout }) {
       }
     }
     if (name === 'react-dom') return { createPortal: (node) => node }
+    if (name === '@deepseek-ai/dsh-client-ui-primitives') {
+      if (options.primitives !== undefined) return options.primitives
+      throw new Error('primitives not provided')
+    }
     throw new Error(`unexpected require: ${name}`)
   }
   runInNewContext(source, { window, console, AbortController, AbortSignal, ...timers })
@@ -50,9 +54,80 @@ function findPill(node) {
   return undefined
 }
 
-function fakeContext({ withJobs = false, withCommandEntry = false, catalog = [], catalogList, promptFailure } = {}) {
+/** Render stub function components so a test sees the final host elements. */
+function renderStub(node) {
+  if (Array.isArray(node)) return node.map(renderStub)
+  if (node === null || typeof node !== 'object') return node
+  if (typeof node.type === 'function') return renderStub(node.type({ ...node.props, children: node.children }))
+  return { ...node, children: (node.children || []).map(renderStub) }
+}
+
+/** Every rendered stub element, flattened depth-first. */
+function renderedNodes(node, out = []) {
+  if (Array.isArray(node)) {
+    for (const child of node) renderedNodes(child, out)
+    return out
+  }
+  if (node === null || typeof node !== 'object') return out
+  out.push(node)
+  for (const child of node.children || []) renderedNodes(child, out)
+  return out
+}
+
+function fakeContext({ withJobs = false, withCommandEntry = false, withConfigForms = true, catalog = [], catalogList, promptFailure } = {}) {
   const registrations = []
   const injected = []
+  const configRequests = []
+  const configFormsState = {
+    status: 'ready',
+    value: {
+      commandName: 'workflow',
+      menuEntry: 'auto',
+      confirmation: 'dialog',
+      maxConcurrency: 5,
+      subagentModel: '',
+      notifyOnSettle: true,
+      authoringGate: true,
+    },
+    base: {},
+    user: {},
+    revision: 7,
+    writable: true,
+  }
+  const configListeners = new Set()
+  const configForm = {
+    getSnapshot: () => configFormsState,
+    subscribe: (listener) => {
+      configListeners.add(listener)
+      return () => configListeners.delete(listener)
+    },
+    async mutate(ops, revision) {
+      configRequests.push({ ops, revision })
+      for (const op of ops) {
+        const key = op.path[0]
+        if (op.op === 'set') {
+          configFormsState.value[key] = op.value
+          configFormsState.user[key] = op.value
+        } else {
+          delete configFormsState.value[key]
+          delete configFormsState.user[key]
+        }
+      }
+      configFormsState.revision += 1
+      for (const listener of configListeners) listener()
+      return true
+    },
+  }
+  const configForms = {
+    get(name) {
+      configRequests.push({ name })
+      return configForm
+    },
+    whileServed(namespaces, register) {
+      const served = new Set(namespaces.filter((name) => name === 'dynamic-workflow'))
+      return served.size === 0 ? () => undefined : register(served)
+    },
+  }
   const tabTypes = []
   const openedTabs = []
   const commandContributions = []
@@ -136,6 +211,7 @@ function fakeContext({ withJobs = false, withCommandEntry = false, catalog = [],
   }
   const services = {
     ...(withJobs ? { jobs } : {}),
+    ...(withConfigForms ? { configForms } : {}),
     sidebarRight,
     sidebarRightTabs,
     ...(withCommandEntry ? {
@@ -154,6 +230,12 @@ function fakeContext({ withJobs = false, withCommandEntry = false, catalog = [],
       if (Object.keys(inner).length > 0) callback(inner)
       return { dispose: () => undefined }
     },
+    effect(callback) {
+      const dispose = callback()
+      return () => {
+        if (typeof dispose === 'function') dispose()
+      }
+    },
     slots: {
       inject(ownerName, install) {
         injected.push(ownerName)
@@ -165,13 +247,13 @@ function fakeContext({ withJobs = false, withCommandEntry = false, catalog = [],
       },
     },
   }
-  if (withCommandEntry) {
-    ctx.effect = (callback) => callback()
-  }
   return {
     ctx,
     registrations,
     injected,
+    configForm,
+    configFormsState,
+    configRequests,
     tabTypes,
     openedTabs,
     commandContributions,
@@ -193,31 +275,62 @@ function workflowCandidates(source, query = '', position = 'leading') {
   return source.candidates(workflowSession, { query, position, signal: new AbortController().signal })
 }
 
-test('client module registers the row settings panel', () => {
+test('client module registers the bundle settings section and no row page', () => {
   const contribution = loadClient()
   assert.equal(contribution.id, 'dsh-dynamic-workflow')
   assert.deepEqual(Array.from(contribution.module.inject), ['slots'])
 
-  const { ctx, registrations, injected, tabTypes } = fakeContext()
+  const { ctx, registrations, injected, tabTypes, configRequests } = fakeContext()
   contribution.module.apply(ctx)
   assert.deepEqual(injected, [
-    'plugins.row.config',
+    'plugins.bundle.config',
     'conversation.composer',
     'sidebar.right.pane.tab',
     'sidebar.right.pane.tab.title',
     'conversation.composer.dock',
   ])
   assert.equal(registrations.length, 5)
-  const { spec, component } = registrations[0]
-  assert.equal(spec.name, 'plugins.row.config')
-  assert.equal(spec.key, 'dsh-dynamic-workflow#dynamic-workflow')
-  assert.equal(typeof component, 'function')
+  const bundleConfig = registrations.find((entry) => entry.spec.name === 'plugins.bundle.config')
+  assert.ok(bundleConfig !== undefined, 'the bundle page must receive the settings section')
+  assert.equal(bundleConfig.spec.key, 'dsh-dynamic-workflow')
+  assert.equal(typeof bundleConfig.component, 'function')
+  const page = bundleConfig.component({ view: 'page' })
+  assert.equal(typeof page.props.controller.edit, 'function', 'the slot entry carries the served config form')
+  assert.equal(
+    registrations.some((entry) => entry.spec.name === 'plugins.row.config'),
+    false,
+    'the 动态工作流 row must stay a plain, non-clickable row',
+  )
+  assert.deepEqual(configRequests.find((entry) => entry.name !== undefined), { name: 'dynamic-workflow' })
   const composer = registrations.find((entry) => entry.spec.name === 'conversation.composer')
   assert.equal(composer.spec.priority, -100)
   assert.equal(typeof composer.spec.select, 'function')
   assert.equal(tabTypes.length, 1)
   assert.equal(tabTypes[0].kind, 'dynamic-workflow-phase')
   assert.equal(tabTypes[0].multiple, true)
+})
+
+test('settings registration waits for a served config namespace', () => {
+  const contribution = loadClient()
+  const noService = fakeContext({ withConfigForms: false })
+  contribution.module.apply(noService.ctx)
+  assert.equal(
+    noService.registrations.some((entry) => entry.spec.name === 'plugins.bundle.config'),
+    false,
+    'a Host without configForms must not render an empty section',
+  )
+
+  const notServed = fakeContext()
+  notServed.services.configForms.whileServed = (namespaces, register) => {
+    assert.deepEqual(Array.from(namespaces), ['dynamic-workflow', 'dsh-dynamic-workflow'])
+    return register(new Set())
+  }
+  contribution.module.apply(notServed.ctx)
+  assert.equal(
+    notServed.registrations.some((entry) => entry.spec.name === 'plugins.bundle.config'),
+    false,
+    'a profile that does not serve the namespace must not render the section',
+  )
 })
 
 test('the slash source renders the native workflow face and matches both names', async () => {
@@ -415,28 +528,81 @@ test('workflow argument parsing accepts only the command token', () => {
   assert.equal(parse('/goal 调研'), undefined)
 })
 
-test('the panel renders fields from the form snapshot and mutates on save', () => {
+test('the settings controller stages one atomic save with the read revision', async () => {
   const contribution = loadClient()
-  const { ctx, registrations } = fakeContext()
+  const { ctx, configForm, configRequests } = fakeContext()
   contribution.module.apply(ctx)
-  const Panel = registrations[0].component
-  const form = {
-    state: {
-      status: 'ready',
-      value: { enabled: true, confirmation: 'dialog', maxConcurrency: 5, commandName: 'workflow' },
-      base: {},
-      user: {},
-      revision: 7,
-      writable: true,
-    },
-    mutate: async () => true,
-  }
-  const summary = Panel({ view: 'summary' })
+  const controller = contribution.module.__createSettingsController(configForm)
+
+  let state = controller.store.getSnapshot()
+  assert.equal(state.shell.available, true)
+  assert.equal(state.shell.dirty, false)
+  assert.equal(state.fields.commandName.text, 'workflow')
+  assert.equal(state.fields.maxConcurrency.text, '5')
+  assert.equal(state.fields.notifyOnSettle.text, 'true')
+
+  controller.edit('commandName', 'Bad Name')
+  state = controller.store.getSnapshot()
+  assert.equal(state.fields.commandName.invalid, true)
+  controller.edit('commandName', 'flow')
+  controller.edit('maxConcurrency', '9')
+  state = controller.store.getSnapshot()
+  assert.equal(state.shell.dirty, true)
+  assert.equal(state.shell.invalid, true)
+  assert.equal(state.fields.maxConcurrency.invalid, true)
+  await controller.save()
+  assert.equal(configRequests.filter((entry) => entry.ops !== undefined).length, 0, 'invalid fields block the write')
+
+  controller.edit('maxConcurrency', '3')
+  await controller.save()
+  const write = configRequests.find((entry) => entry.ops !== undefined)
+  assert.deepEqual(JSON.parse(JSON.stringify(write.ops)), [
+    { op: 'set', path: ['commandName'], value: 'flow' },
+    { op: 'set', path: ['maxConcurrency'], value: 3 },
+  ])
+  assert.equal(write.revision, 7, 'the write fences on the revision read at the first edit')
+  state = controller.store.getSnapshot()
+  assert.equal(state.shell.dirty, false)
+  assert.equal(state.fields.commandName.text, 'flow')
+  assert.equal(state.fields.maxConcurrency.text, '3')
+})
+
+test('the settings panel renders native-styled controls, override state, and a summary', () => {
+  const contribution = loadClient()
+  const { ctx, configForm } = fakeContext()
+  contribution.module.apply(ctx)
+  const controller = contribution.module.__createSettingsController(configForm)
+
+  const summary = contribution.module.__BundleSettingsPanel({ view: 'summary' })
   assert.equal(summary.type, 'span')
-  const tree = Panel({ view: 'page', form })
-  assert.equal(tree.type, 'div')
-  const rows = tree.children.flatMap((child) => (Array.isArray(child) ? child : [child])).filter((child) => child !== null)
-  assert.ok(rows.length >= 8, `expected 7 field rows and a footer, got ${rows.length}`)
+
+  const tree = renderStub(contribution.module.__SettingsPanel({ controller }))
+  const nodes = renderedNodes(tree)
+  assert.equal(nodes.filter((node) => node.type === 'input').length, 3)
+  assert.equal(nodes.filter((node) => node.type === 'select').length, 2)
+  assert.equal(nodes.filter((node) => node.type === 'button' && node.props.role === 'switch').length, 2)
+  assert.ok(nodes.some((node) => node.type === 'button' && node.props.className === 'dsh-dw-cfg-save'))
+
+  controller.edit('commandName', 'flow')
+  const overridden = renderedNodes(renderStub(contribution.module.__SettingsPanel({ controller })))
+  assert.ok(overridden.some((node) => node.type === 'button' && node.props.className === 'dsh-dw-cfg-reset' && node.children[0] === '恢复默认'))
+})
+
+test('the settings panel uses the native primitives when the platform provides them', () => {
+  const primitives = {
+    SettingsForm: (props) => ({ type: 'form', props: { ...props }, children: props.children }),
+    Switch: (props) => ({ type: 'switch', props, children: [] }),
+    SegmentedControl: (props) => ({ type: 'segments', props, children: [] }),
+    Tag: (props) => ({ type: 'tag', props, children: props.children }),
+  }
+  const contribution = loadClient(undefined, { primitives })
+  const { ctx, configForm } = fakeContext()
+  contribution.module.apply(ctx)
+  const controller = contribution.module.__createSettingsController(configForm)
+  const nodes = renderedNodes(renderStub(contribution.module.__SettingsPanel({ controller })))
+  assert.ok(nodes.some((node) => node.type === 'form'))
+  assert.equal(nodes.filter((node) => node.type === 'switch').length, 2)
+  assert.equal(nodes.filter((node) => node.type === 'segments').length, 2)
 })
 
 test('the run panel registers on the composer dock when the jobs service exists', () => {
@@ -444,7 +610,7 @@ test('the run panel registers on the composer dock when the jobs service exists'
   const { ctx, registrations, injected } = fakeContext({ withJobs: true })
   contribution.module.apply(ctx)
   assert.deepEqual(injected, [
-    'plugins.row.config',
+    'plugins.bundle.config',
     'conversation.composer',
     'sidebar.right.pane.tab',
     'sidebar.right.pane.tab.title',

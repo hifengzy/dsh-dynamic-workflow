@@ -21,7 +21,7 @@ Deterministic TypeScript orchestration over real subagent sessions, built as a D
 
 ## Settings
 
-The row page on **Plugins** carries the settings, stored as live (volatile) Config fields: the command-menu source (`auto` / `client` / `host`; applies after the row restarts), the slash command name (applies after the row restarts), the confirmation mode (`dialog` / `chat` / `auto`), maximum subagent concurrency, a default subagent model, settlement notifications, and the authoring-contract gate. Everything except the menu source and command name applies to the next call without a restart. A custom command name keeps the Host row because the native row is fixed to `/workflow`.
+The plugin's page on **Plugins** carries the settings above 包含的组件, in a native DSH settings card: the command-menu source (`auto` / `client` / `host`; applies after the row restarts), the slash command name (applies after the row restarts), the confirmation mode (`dialog` / `chat` / `auto`), maximum subagent concurrency, a default subagent model, settlement notifications, and the authoring-contract gate. The `动态工作流` row under 包含的组件 stays a plain component row instead of opening a second configuration page. Everything except the menu source and command name applies to the next call without a restart. A custom command name keeps the Host row because the native row is fixed to `/workflow`.
 
 ## Storage and limits
 

@@ -1,7 +1,7 @@
 /**
- * Client half: the settings panel for this bundle's row on the Plugins page,
- * the run panel, the rich confirmation window, and the native `/workflow`
- * command row.
+ * Client half: the shared-form settings section on this bundle's Plugins page
+ * (above `包含的组件`, not behind its row), the run panel, the rich
+ * confirmation window, and the native `/workflow` command row.
  *
  * The Host owns runs and authoring. This module renders the Web-facing command
  * row because DSH only gives first-party Host commands a localized label,
@@ -13,8 +13,6 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
-
-    const ROW_KEY = 'dsh-dynamic-workflow#dynamic-workflow'
 
     const WORKFLOW_DEFINITION_ID = 'dsh-dynamic-workflow'
     const WORKFLOW_COMMAND_NAME = 'workflow'
@@ -31,35 +29,95 @@ window.__ModuleLoader__.load({
       surface: 'var(--dsw-alias-surface-1, transparent)',
     }
 
-    const FIELDS = [
-      { key: 'commandName', kind: 'text', label: '斜杠命令名', help: '小写字母、数字、下划线或短横线；默认 workflow。自定义名称会保留旧式斜杠命令，不显示原生行。重新启用插件后生效。' },
+    /** Bundle page whose configuration section this client half fills. */
+    const PACKAGE_NAME = 'dsh-dynamic-workflow'
+    /** Settings namespaces this bundle can own: the ordinary entry id first, the package name as a fallback. */
+    const CONFIG_NAMESPACES = ['dynamic-workflow', PACKAGE_NAME]
+
+    /**
+     * One editable setting. `kind` picks the native control the page renders:
+     * a text input, a numeric input, a segmented control, or a switch.
+     */
+    const SETTINGS_FIELDS = [
+      {
+        key: 'commandName',
+        kind: 'text',
+        label: '斜杠命令名',
+        hint: '小写字母、数字、下划线或短横线；默认 workflow。自定义名称会保留旧式斜杠命令，不显示原生行。重新启用插件后生效。',
+        invalidLabel: '只能使用小写字母、数字、下划线或短横线。',
+        placeholder: 'workflow',
+      },
       {
         key: 'menuEntry',
         kind: 'choice',
         label: '命令菜单来源',
+        hint: '自动：Web 显示图标 +「工作流」+ workflow 的原生行，其他宿主保留斜杠命令；原生行：优先 Web 原生行；旧式命令：始终用斜杠命令。重新启用插件后生效。',
+        defaultValue: 'auto',
         options: [
-          { value: 'auto', label: '自动（Web 用原生行）' },
-          { value: 'client', label: '优先原生行' },
-          { value: 'host', label: '旧式斜杠命令' },
+          { value: 'auto', label: '自动' },
+          { value: 'client', label: '原生行' },
+          { value: 'host', label: '旧式命令' },
         ],
-        help: 'auto：Web 客户端显示图标 +「工作流」+ workflow 的原生行，其他宿主保留斜杠命令；client：优先原生行；host：始终用旧式斜杠命令。重新启用插件后生效。',
       },
       {
         key: 'confirmation',
         kind: 'choice',
         label: '确认方式',
+        hint: '问题卡片：用宿主的问题卡片展示阶段图、命令集与脚本；对话确认：主 agent 在对话里征求同意；自动开始：不确认直接启动，仅用于调试。',
+        defaultValue: 'dialog',
         options: [
-          { value: 'dialog', label: '问题卡片（推荐）' },
+          { value: 'dialog', label: '问题卡片' },
           { value: 'chat', label: '对话确认' },
-          { value: 'auto', label: '自动开始（调试）' },
+          { value: 'auto', label: '自动开始' },
         ],
-        help: 'dialog 用宿主的问题卡片展示 phase 图、命令集与脚本；chat 让主 agent 在对话里征求同意；auto 不确认直接启动。',
       },
-      { key: 'maxConcurrency', kind: 'number', min: 1, max: 8, label: '子代理并发上限', help: '同时在飞的模型会话数上限。' },
-      { key: 'subagentModel', kind: 'text', label: '默认子代理模型', help: 'provider/model 或裸模型 id；留空继承会话模型。' },
-      { key: 'notifyOnSettle', kind: 'boolean', label: '落定通知', help: '运行结束时投递完成通知；后台 job 已通知时不重复。' },
-      { key: 'authoringGate', kind: 'boolean', label: '作者合约门控', help: '未加载作者合约时拒绝创作工具（PRD FR-301）。' },
+      {
+        key: 'maxConcurrency',
+        kind: 'number',
+        label: '子代理并发上限',
+        hint: '同时在飞的模型会话数上限，范围 1–8。',
+        invalidLabel: '请输入 1–8 的整数。',
+        placeholder: '5',
+      },
+      {
+        key: 'subagentModel',
+        kind: 'text',
+        label: '默认子代理模型',
+        hint: 'provider/model 或裸模型 id；留空继承会话模型。',
+        placeholder: '继承会话模型',
+      },
+      {
+        key: 'notifyOnSettle',
+        kind: 'boolean',
+        label: '落定通知',
+        hint: '运行结束时投递完成通知；后台 job 已通知时不重复。',
+      },
+      {
+        key: 'authoringGate',
+        kind: 'boolean',
+        label: '作者合约门控',
+        hint: '未加载作者合约时拒绝创作工具（PRD FR-301）。',
+      },
     ]
+
+    /** Native settings pages group fields under short headings; three groups stay scannable. */
+    const SETTINGS_SECTIONS = [
+      { title: '命令入口', keys: ['commandName', 'menuEntry'] },
+      { title: '确认与执行', keys: ['confirmation', 'maxConcurrency', 'subagentModel'] },
+      { title: '通知与门控', keys: ['notifyOnSettle', 'authoringGate'] },
+    ]
+
+    const SETTINGS_FIELD_BY_KEY = {}
+    for (const field of SETTINGS_FIELDS) SETTINGS_FIELD_BY_KEY[field.key] = field
+
+    /** Copy the shared native settings form renders around our fields. */
+    const SETTINGS_FORM_LABELS = {
+      unavailable: '配置表单当前不可用。',
+      readOnly: '当前 profile 的设置为只读。',
+      saveFailed: '宿主没有接受这些值，已保留供修改。',
+      save: '保存',
+      saving: '保存中…',
+    }
 
     let workflowEntry
 
@@ -425,21 +483,299 @@ window.__ModuleLoader__.load({
       return () => disposeWorkflowEntry(entry)
     }
 
-    const styles = {
-      root: { display: 'flex', flexDirection: 'column', gap: '10px', padding: '4px 0', color: COLORS.text, fontSize: '13px' },
-      row: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '16px', padding: '8px 0', borderBottom: `1px solid ${COLORS.line}` },
-      label: { display: 'flex', flexDirection: 'column', gap: '2px' },
-      help: { color: COLORS.muted, fontSize: '12px', lineHeight: '1.4' },
-      control: { flex: '0 0 auto', display: 'flex', alignItems: 'center', gap: '6px' },
-      input: { width: '180px', padding: '4px 6px', borderRadius: '6px', border: `1px solid ${COLORS.line}`, background: COLORS.surface, color: COLORS.text, fontSize: '13px' },
-      footer: { display: 'flex', alignItems: 'center', gap: '10px', paddingTop: '8px' },
-      button: { padding: '5px 14px', borderRadius: '7px', border: 'none', background: COLORS.accent, color: '#fff', cursor: 'pointer', fontSize: '13px' },
-      buttonGhost: { padding: '5px 14px', borderRadius: '7px', border: `1px solid ${COLORS.line}`, background: 'transparent', color: COLORS.text, cursor: 'pointer', fontSize: '13px' },
-      error: { color: COLORS.danger, fontSize: '12px' },
-      note: { color: COLORS.muted, fontSize: '12px' },
+    // Native settings surface: the official pages render their configuration
+    // inside the shared `SettingsForm` and its field vocabulary. Resolving the
+    // primitives here keeps this page on the same form, switch, segmented
+    // control, and tag instead of a lookalike.
+    let settingsUi = {}
+    try {
+      settingsUi = require('@deepseek-ai/dsh-client-ui-primitives') || {}
+    } catch {
+      settingsUi = {}
+    }
+    const NativeSettingsForm = settingsUi.SettingsForm
+    const NativeSwitch = settingsUi.Switch
+    const NativeSegmentedControl = settingsUi.SegmentedControl
+    const NativeTag = settingsUi.Tag
+
+    const SETTINGS_CSS = `
+      .dsh-dw-cfg-title { margin: 0 0 2px; font-size: 14px; line-height: 20px; font-weight: 500; color: var(--dsw-alias-label-primary); }
+      .dsh-dw-cfg-intro { margin: 0 0 8px; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-tertiary); }
+      .dsh-dw-cfg-section { display: flex; flex-direction: column; }
+      .dsh-dw-cfg-section + .dsh-dw-cfg-section { margin-top: 28px; }
+      .dsh-dw-cfg-section-title { margin: 0; font-size: 14px; font-weight: 500; line-height: 20px; color: var(--dsw-alias-label-primary); }
+      .dsh-dw-cfg-field { display: flex; flex-direction: column; gap: 6px; padding: 12px 0; }
+      .dsh-dw-cfg-field + .dsh-dw-cfg-field { border-top: .5px solid var(--dsw-alias-border-l2); }
+      .dsh-dw-cfg-head { display: flex; align-items: center; gap: 8px; }
+      .dsh-dw-cfg-label { flex: 1; min-width: 0; font-size: 13px; font-weight: 500; line-height: 1.5; color: var(--dsw-alias-label-primary); }
+      .dsh-dw-cfg-badges { display: flex; align-items: center; gap: 8px; flex: none; }
+      .dsh-dw-cfg-reset { padding: 0; border: 0; background: none; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; line-height: 1.5; cursor: pointer; }
+      .dsh-dw-cfg-reset:hover:not(:disabled) { color: var(--dsw-alias-label-primary); }
+      .dsh-dw-cfg-reset:disabled { cursor: default; opacity: .4; }
+      .dsh-dw-cfg-control { display: flex; align-items: center; }
+      .dsh-dw-cfg-inline-control { display: flex; align-items: center; flex: none; }
+      .dsh-dw-cfg-input { box-sizing: border-box; width: 100%; height: 34px; padding: 0 12px; border: .5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-3); font: inherit; font-size: 13px; line-height: 1.5; color: var(--dsw-alias-label-primary); }
+      .dsh-dw-cfg-input:focus-visible { outline: none; border-color: var(--dsw-alias-state-business-primary); }
+      .dsh-dw-cfg-input:disabled { color: var(--dsw-alias-label-tertiary); cursor: default; }
+      .dsh-dw-cfg-input[aria-invalid="true"] { border-color: var(--dsw-alias-state-error-primary); }
+      .dsh-dw-cfg-hint { margin: 0; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-tertiary); }
+      .dsh-dw-cfg-invalid { margin: 0; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-state-error-primary); }
+      .dsh-dw-cfg-note { margin: 0 0 12px; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-tertiary); }
+      .dsh-dw-cfg-form { display: flex; flex-direction: column; }
+      .dsh-dw-cfg-footer { display: flex; align-items: center; gap: 8px; padding-top: 16px; }
+      .dsh-dw-cfg-save { appearance: none; border: 1px solid transparent; border-radius: var(--dsw-radius-md); padding: 5px 14px; font: inherit; font-size: 13px; line-height: 1.5; cursor: pointer; background: var(--dsw-alias-label-primary); color: var(--dsw-alias-bg-layer-3); }
+      .dsh-dw-cfg-save:disabled { opacity: .4; cursor: default; }
+      .dsh-dw-cfg-save:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 1px; }
+    `
+
+    function SettingsStyle() {
+      return h('style', {
+        'data-plugin': 'dsh-dynamic-workflow',
+        'data-plugin-css': 'dsh-dynamic-workflow/settings.css',
+      }, SETTINGS_CSS)
     }
 
-    function Switch({ checked, disabled, onChange, label }) {
+    /** String codecs behind the shared staged-form model: text, number, choice, and boolean. */
+    const TEXT_FIELD_SPEC = {
+      format: (value) => (value === undefined || value === null ? '' : String(value)),
+      parse: (text) => {
+        const trimmed = text.trim()
+        return trimmed === '' ? { kind: 'clear' } : { kind: 'set', value: trimmed }
+      },
+    }
+
+    const NUMBER_FIELD_SPEC = {
+      format: (value) => (typeof value === 'number' && Number.isFinite(value) ? String(value) : ''),
+      parse: (text) => {
+        const trimmed = text.trim()
+        if (trimmed === '') return { kind: 'clear' }
+        const value = Number(trimmed)
+        if (!Number.isInteger(value) || value < 1 || value > 8) return undefined
+        return { kind: 'set', value }
+      },
+    }
+
+    /** The Host strips unsupported characters; refuse them here instead of silently rewriting the name. */
+    const COMMAND_NAME_FIELD_SPEC = {
+      format: TEXT_FIELD_SPEC.format,
+      parse: (text) => {
+        const trimmed = text.trim()
+        if (trimmed === '') return { kind: 'clear' }
+        return /^[a-z0-9_-]+$/.test(trimmed) ? { kind: 'set', value: trimmed } : undefined
+      },
+    }
+
+    const BOOLEAN_FIELD_SPEC = {
+      format: (value) => (value === true ? 'true' : value === false ? 'false' : ''),
+      parse: (text) => {
+        if (text === 'true') return { kind: 'set', value: true }
+        if (text === 'false') return { kind: 'set', value: false }
+        return undefined
+      },
+    }
+
+    function choiceFieldSpec(options) {
+      const allowed = new Set(options.map((option) => option.value))
+      return {
+        format: (value) => (typeof value === 'string' ? value : ''),
+        parse: (text) => {
+          const trimmed = text.trim()
+          if (trimmed === '') return { kind: 'clear' }
+          return allowed.has(trimmed) ? { kind: 'set', value: trimmed } : undefined
+        },
+      }
+    }
+
+    /**
+     * Stage edits over one shared configuration form.
+     *
+     * The Host values, base layer, user layer, and revision stay owned by the
+     * shared `configForms` controller. This model only keeps the unsaved text
+     * per field, decides which operations a save sends, and exposes the state
+     * the native `SettingsForm` and its controls expect. Every write carries the
+     * revision read at the first edit, matching the official cards, so a
+     * concurrent profile edit is refused instead of silently overwritten.
+     */
+    function createSettingsController(form) {
+      const specs = {}
+      for (const field of SETTINGS_FIELDS) {
+        if (field.key === 'commandName') specs[field.key] = COMMAND_NAME_FIELD_SPEC
+        else if (field.kind === 'number') specs[field.key] = NUMBER_FIELD_SPEC
+        else if (field.kind === 'choice') specs[field.key] = choiceFieldSpec(field.options)
+        else if (field.kind === 'boolean') specs[field.key] = BOOLEAN_FIELD_SPEC
+        else specs[field.key] = TEXT_FIELD_SPEC
+      }
+      const listeners = new Set()
+      let draft = new Map()
+      let baseline
+      let saving = false
+      let failed = false
+      let current
+
+      const snapshot = () => form.getSnapshot()
+      const layerValue = (layer, key) => {
+        const layerValue = snapshot()[layer]
+        return layerValue !== null && typeof layerValue === 'object' ? layerValue[key] : undefined
+      }
+      const stored = (key) => {
+        const user = snapshot().user
+        return user !== null && typeof user === 'object' && Object.prototype.hasOwnProperty.call(user, key)
+      }
+
+      function fieldState(key) {
+        const spec = specs[key]
+        const staged = draft.get(key)
+        if (staged === undefined) {
+          return { text: spec.format(layerValue('value', key)), overridden: stored(key), invalid: false }
+        }
+        const parsed = staged.clear ? { kind: 'clear' } : spec.parse(staged.text)
+        return {
+          text: staged.text,
+          overridden: parsed !== undefined && parsed.kind === 'set',
+          invalid: parsed === undefined,
+        }
+      }
+
+      function plan() {
+        const entries = []
+        let invalid = false
+        for (const [key, staged] of draft) {
+          const spec = specs[key]
+          if (staged.clear) {
+            if (stored(key)) entries.push({ key, op: { op: 'unset', path: [key] } })
+            continue
+          }
+          if (staged.text === spec.format(layerValue('value', key))) continue
+          const parsed = spec.parse(staged.text)
+          if (parsed === undefined) {
+            invalid = true
+            entries.push({ key })
+            continue
+          }
+          if (parsed.kind === 'clear') {
+            if (stored(key)) entries.push({ key, op: { op: 'unset', path: [key] } })
+          } else {
+            entries.push({ key, op: { op: 'set', path: [key], value: parsed.value } })
+          }
+        }
+        return { entries, invalid }
+      }
+
+      function shell() {
+        const view = snapshot()
+        const pending = plan()
+        return {
+          status: view.status,
+          available: view.status === 'ready',
+          writable: view.writable === true,
+          dirty: pending.entries.length > 0,
+          invalid: pending.invalid,
+          saving,
+          failed,
+        }
+      }
+
+      function project() {
+        const fields = {}
+        for (const field of SETTINGS_FIELDS) fields[field.key] = fieldState(field.key)
+        return { shell: shell(), fields }
+      }
+
+      function publish() {
+        current = project()
+        for (const listener of [...listeners]) {
+          try {
+            listener()
+          } catch (error) {
+            console.error('[dynamic-workflow] settings listener failed', error)
+          }
+        }
+      }
+
+      const unsubscribe = form.subscribe(publish)
+      current = project()
+
+      return {
+        store: {
+          getSnapshot: () => current,
+          subscribe(listener) {
+            listeners.add(listener)
+            return () => {
+              listeners.delete(listener)
+            }
+          },
+        },
+        field: fieldState,
+        edit(key, text) {
+          if (specs[key] === undefined) return
+          if (baseline === undefined) baseline = snapshot()
+          draft.set(key, { text: String(text), clear: false })
+          failed = false
+          publish()
+        },
+        reset(key) {
+          const spec = specs[key]
+          if (spec === undefined) return
+          if (baseline === undefined) baseline = snapshot()
+          draft.set(key, { text: spec.format(layerValue('base', key)), clear: true })
+          failed = false
+          publish()
+        },
+        discard() {
+          if (draft.size === 0 && !failed) return
+          draft = new Map()
+          baseline = undefined
+          failed = false
+          publish()
+        },
+        async save() {
+          const pending = plan()
+          if (pending.entries.length === 0 || saving || snapshot().writable !== true || pending.invalid) return
+          const ops = []
+          for (const entry of pending.entries) if (entry.op !== undefined) ops.push(entry.op)
+          saving = true
+          failed = false
+          publish()
+          try {
+            const accepted = await form.mutate(ops, baseline === undefined ? undefined : baseline.revision)
+            if (accepted) {
+              draft = new Map()
+              baseline = undefined
+            }
+            failed = !accepted
+          } catch (error) {
+            console.error('[dynamic-workflow] settings save failed', error)
+            failed = true
+          } finally {
+            saving = false
+            publish()
+          }
+        },
+        dispose() {
+          unsubscribe()
+          listeners.clear()
+        },
+      }
+    }
+
+    /** React view over the controller store; older clients without useSyncExternalStore keep a subscription. */
+    function useSettingsStore(store) {
+      if (typeof React.useSyncExternalStore === 'function') {
+        return React.useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
+      }
+      const [value, setValue] = React.useState(store.getSnapshot())
+      React.useEffect(() => {
+        const unsubscribe = store.subscribe(() => setValue(store.getSnapshot()))
+        return typeof unsubscribe === 'function' ? unsubscribe : undefined
+      }, [store])
+      return value
+    }
+
+    /** The native switch when the platform ships it, and a token-styled fallback otherwise. */
+    function SettingsSwitch({ checked, disabled, onChange, label }) {
+      if (typeof NativeSwitch === 'function') {
+        return h(NativeSwitch, { checked: checked === true, disabled, onChange, label })
+      }
       return h('button', {
         type: 'button',
         role: 'switch',
@@ -460,128 +796,222 @@ window.__ModuleLoader__.load({
       }))
     }
 
-    function Field({ field, value, disabled, onChange }) {
-      let control
-      if (field.kind === 'boolean') {
-        control = h(Switch, { checked: value === true, disabled, onChange: (next) => onChange(next), label: field.label })
-      } else if (field.kind === 'choice') {
-        control = h('select', {
-          value: String(value ?? ''),
-          disabled,
-          onChange: (event) => onChange(event.target.value),
-          style: styles.input,
-        }, field.options.map((option) => h('option', { key: option.value, value: option.value }, option.label)))
-      } else if (field.kind === 'number') {
-        control = h('input', {
-          type: 'number', min: field.min, max: field.max, value: value === undefined ? '' : String(value), disabled,
-          onChange: (event) => {
-            const raw = event.target.value
-            onChange(raw === '' ? undefined : Number(raw))
-          },
-          style: { ...styles.input, width: '90px' },
-        })
-      } else {
-        control = h('input', {
-          type: 'text', value: value === undefined ? '' : String(value), disabled,
-          onChange: (event) => onChange(event.target.value),
-          style: styles.input,
-        })
-      }
-      return h('div', { style: styles.row },
-        h('div', { style: styles.label },
-          h('span', null, field.label),
-          field.help ? h('span', { style: styles.help }, field.help) : null,
+    /**
+     * One native field row: label, override badge and reset on the right, the
+     * control below, then the hint or validation message. Switch rows put the
+     * control on the label line, as the official pages do.
+     */
+    function SettingsField({ field, state, disabled, inline, onReset, children }) {
+      const id = 'dsh-dw-cfg-' + field.key
+      const badges = state.overridden
+        ? h('span', { className: 'dsh-dw-cfg-badges' },
+            h(NativeTag || 'span', NativeTag ? { tone: 'neutral' } : { className: 'dsh-dw-cfg-tag' }, '已覆盖'),
+            h('button', {
+              type: 'button',
+              className: 'dsh-dw-cfg-reset',
+              disabled,
+              onClick: onReset,
+            }, '恢复默认'),
+          )
+        : null
+      const label = inline || field.kind === 'choice'
+        ? h('span', { className: 'dsh-dw-cfg-label' }, field.label)
+        : h('label', { className: 'dsh-dw-cfg-label', htmlFor: id }, field.label)
+      return h('div', { className: 'dsh-dw-cfg-field' },
+        h('div', { className: 'dsh-dw-cfg-head' },
+          label,
+          badges,
+          inline ? h('span', { className: 'dsh-dw-cfg-inline-control' }, children) : null,
         ),
-        h('div', { style: styles.control }, control),
+        inline ? null : h('div', { className: 'dsh-dw-cfg-control' }, children),
+        field.hint ? h('p', { className: 'dsh-dw-cfg-hint', id: id + '-hint' }, field.hint) : null,
+        state.invalid ? h('p', { className: 'dsh-dw-cfg-invalid', id: id + '-invalid' }, field.invalidLabel || '请输入有效值。') : null,
       )
     }
 
-    function SettingsPanel(props) {
-      // The row's one-line summary position (inside a <p>) must not receive the
-      // full form: render a sentence there and the form only on the page.
-      if (props.view === 'summary') {
-        return h('span', null, '动态工作流设置：命令菜单来源、命令名、确认方式、并发、子代理模型、落定通知、作者合约门控。')
+    function renderSettingField(key, controller, state, disabled) {
+      const field = SETTINGS_FIELD_BY_KEY[key]
+      const fieldState = state.fields[key]
+      const reset = () => controller.reset(key)
+      if (field.kind === 'boolean') {
+        return h(SettingsField, {
+          key, field, state: fieldState, disabled, inline: true, onReset: reset,
+        }, h(SettingsSwitch, {
+          checked: fieldState.text === 'true',
+          disabled,
+          label: field.label,
+          onChange: (next) => controller.edit(key, next ? 'true' : 'false'),
+        }))
       }
-      const form = props.form
-      const state = form && form.state
-      const [draft, setDraft] = React.useState({})
-      const [busy, setBusy] = React.useState(false)
-      const [error, setError] = React.useState('')
-      const [saved, setSaved] = React.useState(false)
-      const revision = state && state.revision
+      if (field.kind === 'choice') {
+        const value = fieldState.text || field.defaultValue
+        const control = typeof NativeSegmentedControl === 'function'
+          ? h(NativeSegmentedControl, {
+              id: 'dsh-dw-cfg-' + key,
+              value,
+              options: field.options,
+              label: field.label,
+              disabled,
+              onChange: (next) => controller.edit(key, next),
+            })
+          : h('select', {
+              id: 'dsh-dw-cfg-' + key,
+              className: 'dsh-dw-cfg-input',
+              value,
+              disabled,
+              onChange: (event) => controller.edit(key, event.target.value),
+            }, field.options.map((option) => h('option', { key: option.value, value: option.value }, option.label)))
+        return h(SettingsField, {
+          key, field, state: fieldState, disabled, onReset: reset,
+        }, control)
+      }
+      return h(SettingsField, {
+        key, field, state: fieldState, disabled, onReset: reset,
+      }, h('input', {
+        id: 'dsh-dw-cfg-' + key,
+        className: 'dsh-dw-cfg-input',
+        type: 'text',
+        inputMode: field.kind === 'number' ? 'numeric' : undefined,
+        value: fieldState.text,
+        placeholder: field.placeholder || '',
+        disabled,
+        'aria-invalid': fieldState.invalid ? true : undefined,
+        'aria-describedby': fieldState.invalid ? 'dsh-dw-cfg-' + key + '-invalid' : field.hint ? 'dsh-dw-cfg-' + key + '-hint' : undefined,
+        onChange: (event) => controller.edit(key, event.target.value),
+      }))
+    }
 
-      React.useEffect(() => {
-        setDraft({})
-        setSaved(false)
-      }, [revision])
-
-      if (!state) {
-        return h('div', { style: styles.root },
-          h('div', { style: styles.note }, '当前页面没有提供这一行的配置表单；设置仍可通过 profile 的 cordis.patch.yml 修改。'),
+    /** Stand-in form for clients that do not ship the native settings primitives. */
+    function FallbackSettingsForm({ labels, state, onSave, onDiscard, children }) {
+      if (!state.available) {
+        return h('div', { className: 'dsh-dw-cfg-form' },
+          h('p', { className: 'dsh-dw-cfg-note', role: 'status' }, labels.unavailable),
         )
       }
-      if (state.status === 'loading') return h('div', { style: styles.note }, '正在读取设置…')
-      if (state.status === 'unavailable') return h('div', { style: styles.note }, '这个配置命名空间在本客户端不可用。')
-
-      const values = Object.assign({}, state.value || {}, draft)
-      const dirty = Object.keys(draft).length > 0
-      const disabled = state.writable === false || busy
-
-      const setValue = (key, value) => {
-        setSaved(false)
-        setError('')
-        setDraft((current) => {
-          const next = Object.assign({}, current)
-          if (value === undefined) delete next[key]
-          else next[key] = value
-          return next
-        })
-      }
-
-      const save = async () => {
-        const ops = Object.keys(draft).map((key) => {
-          const value = draft[key]
-          return value === undefined ? { op: 'unset', path: [key] } : { op: 'set', path: [key], value }
-        })
-        if (ops.length === 0) return
-        setBusy(true)
-        setError('')
-        try {
-          const ok = await form.mutate(ops, revision)
-          if (ok) {
-            setDraft({})
-            setSaved(true)
-          } else {
-            setError('宿主拒绝了这次写入（可能已被并发修改）。')
-          }
-        } catch (caught) {
-          setError(String((caught && caught.message) || caught))
-        } finally {
-          setBusy(false)
-        }
-      }
-
-      return h('div', { style: styles.root },
-        FIELDS.map((field) => h(Field, {
-          key: field.key,
-          field,
-          value: values[field.key],
-          disabled,
-          onChange: (next) => setValue(field.key, next),
-        })),
-        h('div', { style: styles.footer },
+      const blocked = !state.dirty || state.invalid || state.saving || !state.writable
+      return h('div', { className: 'dsh-dw-cfg-form' },
+        state.writable ? null : h('p', { className: 'dsh-dw-cfg-note', role: 'status' }, labels.readOnly),
+        children,
+        h('div', { className: 'dsh-dw-cfg-footer' },
           h('button', {
-            type: 'button', disabled: disabled || !dirty, onClick: save,
-            style: Object.assign({}, styles.button, (disabled || !dirty) ? { opacity: 0.5, cursor: 'not-allowed' } : {}),
-          }, busy ? '保存中…' : '保存'),
-          dirty ? h('button', {
-            type: 'button', disabled: busy, onClick: () => { setDraft({}); setError('') }, style: styles.buttonGhost,
-          }, '还原') : null,
-          error ? h('span', { style: styles.error }, error) : null,
-          !error && saved ? h('span', { style: styles.note }, '已保存') : null,
-          state.writable === false ? h('span', { style: styles.note }, '这个 profile 不允许写入。') : null,
+            type: 'button', className: 'dsh-dw-cfg-save', disabled: blocked, onClick: onSave,
+          }, state.saving ? labels.saving : labels.save),
+          state.dirty && !state.saving
+            ? h('button', { type: 'button', className: 'dsh-dw-cfg-reset', onClick: onDiscard }, '还原')
+            : null,
+          state.failed ? h('p', { className: 'dsh-dw-cfg-invalid', role: 'status' }, labels.saveFailed) : null,
         ),
       )
+    }
+
+    /** The bundle page's configuration section, rendered with one shared form controller. */
+    function SettingsPanel({ controller }) {
+      const state = useSettingsStore(controller.store)
+      // Native SettingsForm discards on unmount too; the fallback form needs the
+      // same rule, so the shared controller owns it either way.
+      React.useEffect(() => () => controller.discard(), [controller])
+      if (state.shell.status === 'loading') {
+        return h(React.Fragment, null,
+          h(SettingsStyle),
+          h('p', { className: 'dsh-dw-cfg-note', role: 'status' }, '正在读取设置…'),
+        )
+      }
+      const disabled = !state.shell.writable || state.shell.saving
+      const sections = SETTINGS_SECTIONS.map((section) => h('section', {
+        key: section.title,
+        className: 'dsh-dw-cfg-section',
+      },
+        h('h4', { className: 'dsh-dw-cfg-section-title' }, section.title),
+        section.keys.map((key) => renderSettingField(key, controller, state, disabled)),
+      ))
+      const Form = typeof NativeSettingsForm === 'function' ? NativeSettingsForm : FallbackSettingsForm
+      return h(React.Fragment, null,
+        h(SettingsStyle),
+        h(Form, {
+          labels: SETTINGS_FORM_LABELS,
+          state: state.shell,
+          onSave: () => { void controller.save() },
+          onDiscard: () => controller.discard(),
+        },
+          h('h4', { key: 'title', className: 'dsh-dw-cfg-title' }, '设置'),
+          h('p', { key: 'intro', className: 'dsh-dw-cfg-intro' }, '这些设置保存后立即生效；命令名与菜单来源需重新启用插件后生效。'),
+          sections,
+        ),
+      )
+    }
+
+    /**
+     * The slot entry. The bundle page asks for `page`; `summary` remains a
+     * sentence for hosts that put the entry under a row's one-liner.
+     */
+    function BundleSettingsPanel(props) {
+      if (props.view === 'summary') {
+        return h('span', null, '命令入口、确认方式、并发、子代理模型与通知设置。')
+      }
+      if (!props.controller) {
+        return h(React.Fragment, null,
+          h(SettingsStyle),
+          h('p', { className: 'dsh-dw-cfg-note' }, '配置表单当前不可用；设置仍可通过 profile 的 cordis.patch.yml 修改。'),
+        )
+      }
+      return h(SettingsPanel, { controller: props.controller })
+    }
+
+    /**
+     * Register the bundle's configuration section above its `包含的组件` rows.
+     *
+     * `plugins.bundle.config` is keyed by package name and only renders while
+     * the Host serves this entry's settings namespace. The old
+     * `plugins.row.config` entry is deliberately absent: it made the row
+     * `动态工作流` open a second page, and the page now edits the same fields
+     * inline. Registration follows the served namespace so a Host without this
+     * plugin's volatile config shows no empty section.
+     */
+    function registerBundleSettings(ctx) {
+      if (typeof ctx.inject !== 'function') {
+        console.warn('[dynamic-workflow] ctx.inject is unavailable; bundle settings stay unregistered')
+        return
+      }
+      const start = (configForms) => {
+        if (configForms === undefined || configForms === null
+          || typeof configForms.get !== 'function' || typeof configForms.whileServed !== 'function') {
+          console.warn('[dynamic-workflow] configForms service is unavailable; bundle settings stay unregistered')
+          return
+        }
+        const watch = () => configForms.whileServed(CONFIG_NAMESPACES, (served) => {
+          const namespace = CONFIG_NAMESPACES.find((candidate) => served.has(candidate))
+          if (namespace === undefined) return () => undefined
+          const form = configForms.get(namespace)
+          const controller = createSettingsController(form)
+          let disposeSlot
+          try {
+            disposeSlot = ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
+              name: 'plugins.bundle.config',
+              key: PACKAGE_NAME,
+            }, (props) => h(BundleSettingsPanel, Object.assign({}, props, { controller }))))
+          } catch (error) {
+            console.error('[dynamic-workflow] bundle settings registration failed', error)
+            controller.dispose()
+            return () => undefined
+          }
+          console.info('[dynamic-workflow] bundle settings registered for namespace ' + namespace)
+          return () => {
+            try {
+              if (typeof disposeSlot === 'function') disposeSlot()
+            } catch (error) {
+              console.error('[dynamic-workflow] bundle settings disposal failed', error)
+            }
+            controller.dispose()
+          }
+        })
+        if (typeof ctx.effect === 'function') ctx.effect(watch, 'dynamic-workflow: bundle settings')
+        else watch()
+      }
+      try {
+        ctx.inject(['configForms'], (inner) => start(inner && inner.configForms))
+      } catch (error) {
+        console.error('[dynamic-workflow] configForms injection failed', error)
+      }
     }
 
     // -----------------------------------------------------------------------
@@ -2856,10 +3286,9 @@ window.__ModuleLoader__.load({
 
     /** Register every contribution; kept out of `apply` so a throw is contained. */
     function boot(ctx) {
-        ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
-          name: 'plugins.row.config',
-          key: ROW_KEY,
-        }, SettingsPanel))
+        // The bundle page owns these settings now: the section sits above
+        // `包含的组件`, and `动态工作流` in that list keeps its plain row shape.
+        registerBundleSettings(ctx)
 
         // Rich confirmation window: the chain is priority-ordered lowest first,
         // so -100 is elected before the generic question composer. The selector
@@ -3015,6 +3444,11 @@ window.__ModuleLoader__.load({
 
     return {
       inject: ['slots'],
+      // Test seam: the settings model and the slot panel are unit-tested without a browser.
+      __createSettingsController: createSettingsController,
+      __SettingsPanel: SettingsPanel,
+      __BundleSettingsPanel: BundleSettingsPanel,
+      __settingsFields: SETTINGS_FIELDS,
       // Test seam: the parsing/projection contracts are unit-tested without a browser.
       __parseJobText: parseJobText,
       __derivePlan: derivePlan,
