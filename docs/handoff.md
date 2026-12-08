@@ -147,3 +147,9 @@
 
 - 本版包含 Web 原生工作流菜单、Host 入口回退和新版插件图标。包版本、锁文件中的项目版本与作者合约统一为 `0.4.0`。
 - `npm run build`、`npm run typecheck`、`npm test`（87/87）与计划画布校验通过。DSH 桌面菜单的 `auto` 和 `host` 模式待实机复验。
+
+## v0.4.1 交付检查（2026-12-08）
+
+- 本版为文档发布：`README.md` 改为中文默认，新增 `README.en.md` 英文版，移除重复的 `README.zh.md`；npm 包同时包含两版 README。包版本、锁文件中的项目版本与作者合约统一为 `0.4.1`。
+- `npm run build` 无源码差异；`npm run typecheck`、`npm test`（92/92）、`npm pack --dry-run`（74 文件）与计划画布校验通过。
+- 待验收：npm 包页面以中文 README 为默认展示；GitHub 语言切换与截图渲染已随 PR #9 合入 `main`。

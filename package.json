@@ -1,6 +1,6 @@
 {
   "name": "dsh-dynamic-workflow",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": false,
   "description": "Dynamic workflow engine for DeepSeek Harness: author deterministic TypeScript orchestration scripts that fan out real subagent sessions, with compile diagnostics, a confirmation gate, background runs, a replay journal and hole-filled growth.",
   "type": "module",
