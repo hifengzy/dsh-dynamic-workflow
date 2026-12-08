@@ -78,12 +78,12 @@
 - **理由**：NFR-510 禁止硬编码模型/provider。
 - **影响**：跨 provider 的模型选择在确认载荷中显式标注，由用户批准。
 
-## D12 设置项：Volatile Config 字段 + Client 行配置面板
+## D12 设置项：Volatile Config 字段 + 插件详情页内联设置区
 
-- **决策**：6 个设置项（`commandName`、`confirmation`、`maxConcurrency`、`subagentModel`、`notifyOnSettle`、`authoringGate`）全部声明为 schemastery 的 `.volatile()` 字段；Host 侧一律经 `config.<field>.get()` 读取（每次使用时读，改完立即生效，`commandName` 例外，需重新启用插件）；Client 半在 `plugins.row.config`（key `dsh-dynamic-workflow#dynamic-workflow`）注册自绘面板，读宿主给的 `ConfigPageForm`，用 `mutate([{op:'set', path:[field], value}], revision)` 写回。
-- **理由**：这是 DSH 原生的「插件设置页」机制——`dsh-settings` 只为**含 volatile 字段**的条目建立设置命名空间，`formFor(rowId)` 才能拿到表单；面板的行入口（chevron）来自 `plugins.row.config` 插槽键。代价是这些字段从普通 `config` 移出，值以 `Volatile<T>` 包装器形式存在（`.get()` 读当前值），因此必须逐次读取而不是在 `apply` 时冻结。
-- **影响**：设置改完立即生效（`commandName` 需重载）；「启用/停用插件」仍由插件管理页的行开关负责，不再重复做一个 `enabled` 设置项。**已实机验收**：插件行出现配置箭头、6 项齐全、保存后写入 `cordis.patch.yml`。
-- **替代方案**：普通（非 volatile）Config 字段——插件能读到，但宿主不会为它建设置命名空间，插件详情页无法编辑，放弃。
+- **决策**：7 个设置项（`commandName`、`menuEntry`、`confirmation`、`maxConcurrency`、`subagentModel`、`notifyOnSettle`、`authoringGate`）全部声明为 schemastery 的 `.volatile()` 字段；Host 侧一律经 `config.<field>.get()` 读取（每次使用时读，改完立即生效，`commandName` 与 `menuEntry` 例外，需重新启用插件）。Client 半不再注册 `plugins.row.config`，改为在 `plugins.bundle.config`（key `dsh-dynamic-workflow`）注册详情页内联设置区，位置在「包含的组件」上方；用 `configForms.whileServed([entryId, packageName], ...)` 跟随宿主实际服务的设置命名空间，取 `configForms.get(namespace)` 的表单快照，保存时用 `mutate([{op:'set', path:[field], value}], revision)` 原子写回。
+- **理由**：DSH 的详情页本来就为 bundle 预留了配置插槽，`dsh-context` 等已安装插件即用这个位置；把设置放在一级页面可少一次跳转，并去掉「动态工作流」行的二级入口。`dsh-settings` 只为**含 volatile 字段**的条目建立设置命名空间；`whileServed` 保证只在命名空间真实存在时挂载，避免空设置区。UI 复用 `@deepseek-ai/dsh-client-ui-primitives` 的 `SettingsForm`、`Switch`、`SegmentedControl`、`Tag`，字段行按同一套 token 与间距绘制，与桌面端设置页一致。
+- **影响**：设置改完立即生效（`commandName` / `menuEntry` 需重载）；「启用/停用插件」仍由插件管理页的 bundle 开关负责，不再重复做一个 `enabled` 设置项；`包含的组件` 里的「动态工作流」恢复为不可点击的普通行。仅在没有 `configForms` 或命名空间未被服务的旧宿主上没有内联设置区，设置仍可通过 profile 的 `cordis.patch.yml` 修改。
+- **替代方案**：继续用 `plugins.row.config`——功能可用，但保留二级页面且行入口与「所有配置项放在一级页面」的目标冲突，放弃；自行绘制表单——视觉与间距会和桌面端设置页漂移，放弃。
 
 ## D13b 宿主集成：注入声明与可选服务
 

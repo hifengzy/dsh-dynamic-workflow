@@ -77,3 +77,11 @@
 - **原因**：这是 DSH 0.2.2-rc.5 公开 API 中唯一能给第三方命令加图标/中文标题/别名的方式；Client contribution 与同名 Host 命令不能共存，必须由 Host 让位。把启动语义保留为同一份 directive，避免视觉改动改变创作流程。
 - **影响**：Web 下 `/workflow` 不再产生 `command/run` / `command/done` 生命周期节点，启动表现为一条用户消息；非 Web 宿主与 `menuEntry: host` 不变。设置面板 6 → 7 项；`dsh.client.inject` 增加 commands/input-trigger；`npm test` 85 项、`npm run typecheck` 通过；原生行的实机视觉验收待重启 App/重载行并刷新页面。
 - **相关**：UI-401、D28、D3；验证见 [handoff.md](handoff.md) 的「原生命令行（2026-12-07）」。
+
+## D-009 · 2026-12-08 · 插件设置从行二级页迁移到详情页一级页并用原生设置 UI
+
+- **原规则**：Client 半在 `plugins.row.config`（key `dsh-dynamic-workflow#dynamic-workflow`）注册设置面板，用户必须点开「包含的组件」里的「动态工作流」行、进入第二个页面才能改配置；表单是自绘的开关、下拉框和文本输入。
+- **新决定**：移除 `plugins.row.config`，改在 `plugins.bundle.config`（key `dsh-dynamic-workflow`）注册内联设置区，位置在「包含的组件」上方；用 `configForms.whileServed` 跟随宿主实际服务的设置命名空间（`dynamic-workflow`，兼容 `dsh-dynamic-workflow`），只有命名空间被服务时才挂载。设置面板改用 `@deepseek-ai/dsh-client-ui-primitives` 的 `SettingsForm`、`Switch`、`SegmentedControl`、`Tag`：按「命令入口 / 确认与执行 / 通知与门控」三组排列 7 个字段，保留「已覆盖 / 恢复默认」、脏状态、校验、保存与并发 revision fence。「包含的组件」里的「动态工作流」恢复为不可点击的普通行。
+- **原因**：产品要求所有配置项放在详情一级页面并参考已安装 `dsh-context` 的位置；DSH 桌面端设置页已有统一的表单壳、字段行距、开关和分段控件，复用它能让第三方插件和原生设置页保持一致，避免自绘 UI 漂移。
+- **影响**：设置仍写回同一批 volatile Config 字段，行为不变；`commandName` 与 `menuEntry` 仍需重载插件行后生效。只有没有 `configForms` 或设置命名空间未被服务的旧宿主不显示内联设置区，此时仍可改 profile 的 `cordis.patch.yml`。`npm test` 90 项、`npm run typecheck` 通过；真实 `client.js` + 原生组件 stub 的 Chromium 暗色预览已核对默认/已修改/校验失败三态；真实桌面 App 内的最终视觉验收待重启或重载行。
+- **相关**：D12；`plugins.row.config` → `plugins.bundle.config`；验证见 [handoff.md](handoff.md) 的「插件设置内联（2026-12-08）」。

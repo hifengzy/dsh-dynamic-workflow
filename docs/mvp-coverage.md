@@ -155,5 +155,5 @@
 | --- | --- | --- |
 | 可在 DSH 插件管理里开启/关闭 | ✔ | `plugin_manager` install/remove、行 disable/enable 均 `applied`；关闭后命令与工具随 Cordis 上下文注销（`test/host.test.mjs` 覆盖注册面） |
 | `/` 菜单出现「工作流」原生行并可触发 | ◐ | 旧 Host 行已由用户会话实测；新客户端已加载并注册（原生行默认可见；点选/裸 Enter 先进入输入模式），face/参数 claim/directive 对拍/旧行回退由 `test/client.test.mjs` 覆盖；待重开 `/` 菜单核对视觉 |
-| 插件详情页设置项/开关 | ✔ | 行配置箭头 + 7 个 volatile 设置项，可保存并写入 profile `cordis.patch.yml` |
+| 插件详情页设置项/开关 | ◐ | 详情页一级页内联设置区（位于「包含的组件」上方）+ 7 个 volatile 设置项，用原生 `SettingsForm`/`Switch`/`SegmentedControl` 渲染；保存写入 profile `cordis.patch.yml`。`plugins.row.config` 已移除，「动态工作流」行不可点击。`npm test` 90/90 + 真实 `client.js` 预览通过；待重启 App 后在真实插件页复验视觉与保存。 |
 | 子功能开关落到设置 | ✔ | `authoringGate`、`confirmation`、`maxConcurrency`、`subagentModel`、`notifyOnSettle` 均实时读取；`menuEntry` 与 `commandName` 重载后生效 |

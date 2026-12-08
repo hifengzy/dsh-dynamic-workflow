@@ -210,11 +210,13 @@ plugin row. A hot reload clears the session's authoring-contract gate — call
 | `resume_workflow_run` / `stop_workflow_run` | stopped lifecycle |
 | `escalate_workflow_question` / `resolve_workflow_question` | mid-run questions from subagents |
 
-Settings live on the plugin row page: `menuEntry` (`auto` / `client` / `host`),
-`commandName`, `confirmation` (`dialog`/`chat`/`auto`), `maxConcurrency`,
-`subagentModel`, `notifyOnSettle`, `authoringGate`. `menuEntry: auto` gives the
-Web client the native row and keeps the Host command for other hosts; a custom
-`commandName` keeps the Host command because the native row is fixed to
+Settings live on the plugin's page on **Plugins**, above 包含的组件, in one
+native DSH settings card: `menuEntry` (`auto` / `client` / `host`), `commandName`,
+`confirmation` (`dialog`/`chat`/`auto`), `maxConcurrency`, `subagentModel`,
+`notifyOnSettle`, `authoringGate`. The `动态工作流` row under 包含的组件 is a plain
+component row, not a second configuration page. `menuEntry: auto` gives the Web
+client the native command row and keeps the Host command for other hosts; a
+custom `commandName` keeps the Host command because the native row is fixed to
 `/workflow`.
 
 ## How it works

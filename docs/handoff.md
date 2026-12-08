@@ -3,11 +3,26 @@
 ## 当前状态
 
 - 2026-11-30：完成项目初始化（HDD 工作流、主文档复用合稿 PRD、计划与画布），并**完成第一版 DSH 插件 MVP**。
-- 交付形态：`dsh-dynamic-workflow`（Host bundle + Client 设置面板），TypeScript 源码在 `src/`，构建产物 `dist/` 入库，已通过 `plugin_manager` 安装进 desktop profile（entry `include:dynamic-workflow`，`fiberPhase: active`）。
-- 第一版能力：`/workflow` 斜杠命令 → 作者合约加载 → `create_workflow` 编译（strict + facade 单源 + 15 类静态诊断）→ 确认（问题卡片或对话确认）→ 后台 job 运行（真实子代理、`world.run`、`files`/`git`、`report`、`artifact.file/markdown`、`phase`、`log`、`channel`/`future`）→ 落定通知；运行中 `fill_workflow_hole` 生长（同 run、journal 重放）；运行面板（输入框药丸：阶段时间轴/责任人 chip/阶段详情右侧标签页/artifact 清单/折叠 log，数据来自 client jobs 服务与带标签进度行）、`eval_workflow_snippet` 试车台、`save_workflow`/`list_saved_workflows` 保存库（含 `create_workflow {saved}`）、`amend_workflow` 修订（前代 superseded、导入缓存、新 run id + `resumedFrom`、`script_unchanged`、原地调参）；escalation（`escalate_workflow_question` / `resolve_workflow_question`、三次上限、无超时、快照兜底）；`get/list/resume/stop` 查询与控制；插件详情页设置面板（6 个实时设置项）。
+- 交付形态：`dsh-dynamic-workflow`（Host bundle + Client 内联设置区），TypeScript 源码在 `src/`，构建产物 `dist/` 入库，已通过 `plugin_manager` 安装进 desktop profile（entry `include:dynamic-workflow`，`fiberPhase: active`）。
+- 2026-12-08：插件设置从「动态工作流」行的二级页迁移到插件详情一级页（`包含的组件` 上方），表单改用 DSH 原生设置组件；「动态工作流」行恢复为不可点击的普通组件行。详见「插件设置内联（2026-12-08）」。
+- 第一版能力：`/workflow` 斜杠命令 → 作者合约加载 → `create_workflow` 编译（strict + facade 单源 + 15 类静态诊断）→ 确认（问题卡片或对话确认）→ 后台 job 运行（真实子代理、`world.run`、`files`/`git`、`report`、`artifact.file/markdown`、`phase`、`log`、`channel`/`future`）→ 落定通知；运行中 `fill_workflow_hole` 生长（同 run、journal 重放）；运行面板（输入框药丸：阶段时间轴/责任人 chip/阶段详情右侧标签页/artifact 清单/折叠 log，数据来自 client jobs 服务与带标签进度行）、`eval_workflow_snippet` 试车台、`save_workflow`/`list_saved_workflows` 保存库（含 `create_workflow {saved}`）、`amend_workflow` 修订（前代 superseded、导入缓存、新 run id + `resumedFrom`、`script_unchanged`、原地调参）；escalation（`escalate_workflow_question` / `resolve_workflow_question`、三次上限、无超时、快照兜底）；`get/list/resume/stop` 查询与控制；插件详情页内联设置区（7 个实时设置项，位于「包含的组件」上方）。
 - 决策落定：`docs/decisions-mvp.md`（D1–D14）记录技术栈、确认窗、沙箱、journal、存储、子代理、通知、设置项与 MVP 边界；决策日志追加 D-003。
 - 覆盖表：`docs/mvp-coverage.md` 逐条对照 PRD 的 FR/UI/NFR/AC，明确 ✔ / ◐ / ✗。
-- 验证：`npm test` 现为 87 项全通过（含编译诊断、journal 重放、hole、artifact、宿主闭环、amend/escalation、阶段时间轴与阶段详情、原生命令行与入口回退）；`npm run typecheck` 通过；实机冒烟结果见下节。
+- 验证：`npm test` 现为 92 项全通过（含编译诊断、journal 重放、hole、artifact、宿主闭环、amend/escalation、阶段时间轴与阶段详情、原生命令行与入口回退、内联设置注册与原子保存）；`npm run typecheck` 通过；实机冒烟结果见下节。
+
+## 插件设置内联（2026-12-08）<!-- task:inline-plugin-settings -->
+
+- 需求：在插件详情页，配置项原本藏在「包含的组件」→「动态工作流」的二级页；现在取消该行的可点击形态，所有配置项放在「包含的组件」上方，并参考已安装 `dsh-context` 的位置与 DSH 桌面端原生设置 UI。
+- 实现：`package.json` 的 `dsh.client.inject` 增加 `@deepseek-ai/dsh-client-ui-settings`（`configForms` 服务来源）；`client.js` 移除 `plugins.row.config`，改注册 `plugins.bundle.config`（key `dsh-dynamic-workflow`）。通过 `ctx.inject(['configForms'])` + `configForms.whileServed(['dynamic-workflow', 'dsh-dynamic-workflow'])` 只在宿主真实服务设置命名空间时挂载，表单来自 `configForms.get(namespace)`。设置面板使用 `@deepseek-ai/dsh-client-ui-primitives` 的 `SettingsForm`、`Switch`、`SegmentedControl`、`Tag`；自绘字段行沿用原生 token、13px 标签、12px 提示、34px 输入框与 `.5px` 分隔线。字段按「命令入口 / 确认与执行 / 通知与门控」分组，共 7 项（`commandName`、`menuEntry`、`confirmation`、`maxConcurrency`、`subagentModel`、`notifyOnSettle`、`authoringGate`）。
+- 表单模型：在 `configForms` 的共享表单上暂存编辑，首次编辑记录 revision；保存时一次 `mutate` 提交所有变更并带该 revision，并发修改会被宿主拒绝而不是覆盖。文本/数字字段做本地校验（并发 1–8 整数），选择与开关使用原生控件；覆盖字段显示「已覆盖 / 恢复默认」。
+- 降级：客户端没有 `configForms`、没有 `whileServed`，或宿主未服务命名空间时不注册空设置区；配置仍可改 profile 的 `cordis.patch.yml`。原生组件缺失时保留同布局的 fallback 表单（保存/还原可用）。
+- 验证：`npm test` 90/90（新增 bundle 注册、命名空间等待、控制器原子保存/revision fence、原生组件与 fallback 渲染用例）；`npm run typecheck` 通过；用真实 `client.js` + 原生组件 stub 在 Chromium 暗色下渲染默认、已修改、校验失败三态（预览图未入库，`.tmp/preview/`）。**待实机复验**：重启 App 或重载 dynamic-workflow 行后打开插件详情页，核对设置区在「包含的组件」上方、该行无 chevron/不可点击、7 项齐全，保存后落进 profile 的 `cordis.patch.yml`。
+
+### PR #7 审查修复（2026-12-08）
+
+- 清空子代理模型会保存空字符串，让工作流继承会话模型。「恢复默认」会移除用户覆盖，让基础层配置重新生效。
+- 将字段改回当前值时移除该字段草稿。没有其他待保存或待纠正的编辑时，释放旧 revision。仍有编辑时保留原 revision，避免并发写入覆盖宿主配置。
+- `npm test` 92/92、构建、类型检查和计划画布校验通过。回归测试覆盖基础层有模型时清空、已有覆盖时清空、恢复默认，以及撤销编辑后的保存和保留编辑时的并发拒绝。待在 DSH 实机复验 profile 写入。
 
 ## 实机验证
 
@@ -19,7 +34,7 @@
   4. **第四轮**：确认载荷复核，发现 `artifact.markdown` 的 `primary` 未被识别（content 类 artifact 的 options 在第三个实参），已修并补测试。
   5. **第五轮**：复核通过——`artifact：board1(board), report(markdown, primary)`，preset 不再默认 primary。
   6. **用户会话验收（人工）**：`/workflow` 出现在斜杠菜单、问题卡片式确认窗正常弹出；用户提交的「项目进度与下一步调研」真实运行 `completed`（6 phase、8 次子代理 ask、`progress-report` markdown v1 primary 7,640 字节、四字段报告 return，无 error）。
-  7. **设置面板验收（人工）**：插件详情页插件行出现配置箭头，点开后 6 个设置项齐全、可保存；保存结果落进 profile 的 `cordis.patch.yml`（`- id: dynamic-workflow` 行下出现 `config:`）。
+  7. **设置面板验收（人工，旧版行配置面板）**：插件详情页插件行出现配置箭头，点开后 6 个设置项齐全、可保存；保存结果落进 profile 的 `cordis.patch.yml`（`- id: dynamic-workflow` 行下出现 `config:`）。该入口已在 2026-12-08 被详情页内联设置区取代，见上节。
   8. **escalation 实机验证（第三轮）**：子代理调用问答工具 → 宿主收到 `[escalation] … question_id：dwfq-ba53cc1d` → 快照 `pendingQuestions` 命中（run 保持 running、子代理 busy）→ `resolve_workflow_question` 答复「用 A 标准」→ run `completed`，`return.answer` 逐字等于该答复、pendingQuestions 清空，无报错。
   9. **试车台与保存库实机验证（第四轮）**：`eval_workflow_snippet` 返回 2 行 log 与 `run.id = dwfeval-…`（前缀正确）、不落盘；带 `confirm_world_run=true` 的片段执行 `world.run` 返回 `bench-ok`。`save_workflow`（global）写入 `~/.dsh/workflows/<name>.dwf.ts` 且元数据块含 `args: who:string（必填）`；`list_saved_workflows` 列出该行；`create_workflow({ saved: { name, args: { who: "实机" } } })` 继承 run 名称、确认后 `completed`，`return.who = "实机"`。冒烟产生的全局工作流已删除。
      - **实机发现的缺陷**：`type: 'json'` 的工具参数在模型接口上以 **JSON 字符串**下发（会话日志可见 `{"saved":"{\"name\":…}"}`），旧实现按对象取值，导致 `saved` 报错、`save_workflow.args` 被静默丢弃。已修为同时接受对象与 JSON 字符串（提交 `d755045`，单测 `json parameters may arrive already JSON-encoded`）。

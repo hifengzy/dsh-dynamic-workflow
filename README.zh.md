@@ -163,7 +163,7 @@ plugin_manager set_plugin      target=include:dynamic-workflow enabled=true
 | `resume_workflow_run` / `stop_workflow_run` | 停止态生命周期 |
 | `escalate_workflow_question` / `resolve_workflow_question` | 运行中子代理提问与回答 |
 
-设置项在插件行页面：`menuEntry`（`auto` / `client` / `host`）、`commandName`、`confirmation`（`dialog`/`chat`/`auto`）、`maxConcurrency`、`subagentModel`、`notifyOnSettle`、`authoringGate`。`menuEntry: auto` 在 Web 客户端启用原生行，其他宿主保留 Host 命令；自定义 `commandName` 会保留 Host 行（原生行固定为 `/workflow`）。
+设置项在插件**详情页**、`包含的组件` 上方，用 DSH 原生设置卡片展示：`menuEntry`（`auto` / `client` / `host`）、`commandName`、`confirmation`（`dialog`/`chat`/`auto`）、`maxConcurrency`、`subagentModel`、`notifyOnSettle`、`authoringGate`。`包含的组件` 里的「动态工作流」保持普通组件行，不再打开二级配置页。`menuEntry: auto` 在 Web 客户端启用原生行，其他宿主保留 Host 命令；自定义 `commandName` 会保留 Host 行（原生行固定为 `/workflow`）。
 
 ## 工作原理
 

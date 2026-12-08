@@ -23,10 +23,10 @@ export interface Config {
 }
 
 /**
- * Settings shown for this plugin on its row page. Every field is volatile, so
- * the row page can edit it and reads stay live; `commandName` and `menuEntry`
- * are only consumed when the plugin starts, so they take effect after the row
- * is re-enabled.
+ * Settings shown on this plugin's page in the Plugins view, above its
+ * `包含的组件` rows. Every field is volatile, so that page can edit it and reads
+ * stay live; `commandName` and `menuEntry` are only consumed when the plugin
+ * starts, so they take effect after the plugin row is re-enabled.
  */
 export const Config = z.object({
   commandName: z.string().default('workflow').description('Slash command name (lowercase letters, digits, _ or -). Applies after the plugin restarts.').volatile(),
