@@ -830,7 +830,7 @@
       "stage": "m2",
       "title": "插件设置迁移到详情一级页并改用原生 UI",
       "summary": "配置项从「动态工作流」行二级页移到详情页「包含的组件」上方，行恢复为不可点击；表单使用 DSH 原生设置组件。",
-      "detail": "移除 plugins.row.config，改注册 plugins.bundle.config（key dsh-dynamic-workflow）；通过 configForms.whileServed 跟随宿主实际服务的设置命名空间（dynamic-workflow，兼容 dsh-dynamic-workflow），只在服务时挂载。设置面板使用 @deepseek-ai/dsh-client-ui-primitives 的 SettingsForm/Switch/SegmentedControl/Tag，按命令入口/确认与执行/通知与门控三组排列 7 项；首次编辑记录 revision，保存时一次 mutate 原子写回，覆盖字段显示已覆盖/恢复默认。缺少 configForms 或命名空间未被服务时优雅降级。npm test 90/90、typecheck 通过；真实 client.js + 原生组件 stub 的 Chromium 暗色预览核对默认/已修改/校验失败三态；真实 App 内视觉与保存待重启或重载行后复验。",
+      "detail": "移除 plugins.row.config，改注册 plugins.bundle.config（key dsh-dynamic-workflow）；通过 configForms.whileServed 跟随宿主实际服务的设置命名空间（dynamic-workflow，兼容 dsh-dynamic-workflow），只在服务时挂载。设置面板使用 @deepseek-ai/dsh-client-ui-primitives 的 SettingsForm/Switch/SegmentedControl/Tag，按命令入口/确认与执行/通知与门控三组排列 7 项；首次有效编辑记录 revision，保存时一次 mutate 原子写回，覆盖字段显示已覆盖/恢复默认。PR #7 审查修复：清空子代理模型保存空字符串以继承会话模型，恢复默认撤销用户覆盖；改回原值会移除该字段草稿，最后一项改动撤销后释放 revision。缺少 configForms 或命名空间未被服务时优雅降级。自动化回归覆盖模型空值、恢复默认和撤销编辑前后的并发保存；真实 App 内视觉与保存待重启或重载行后复验。",
       "status": "done",
       "basis": "documented",
       "human": {

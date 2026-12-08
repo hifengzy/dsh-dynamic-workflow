@@ -538,10 +538,8 @@ window.__ModuleLoader__.load({
     /** String codecs behind the shared staged-form model: text, number, choice, and boolean. */
     const TEXT_FIELD_SPEC = {
       format: (value) => (value === undefined || value === null ? '' : String(value)),
-      parse: (text) => {
-        const trimmed = text.trim()
-        return trimmed === '' ? { kind: 'clear' } : { kind: 'set', value: trimmed }
-      },
+      // An empty model override inherits the session model.
+      parse: (text) => ({ kind: 'set', value: text.trim() }),
     }
 
     const NUMBER_FIELD_SPEC = {
@@ -590,8 +588,8 @@ window.__ModuleLoader__.load({
      * Stage edits over one shared configuration form.
      *
      * The Host values, base layer, user layer, and revision stay owned by the
-     * shared `configForms` controller. This model only keeps the unsaved text
-     * per field, decides which operations a save sends, and exposes the state
+     * shared `configForms` controller. This model keeps the unsaved text and
+     * pending operation per field and exposes the state
      * the native `SettingsForm` and its controls expect. Every write carries the
      * revision read at the first edit, matching the official cards, so a
      * concurrent profile edit is refused instead of silently overwritten.
@@ -607,7 +605,7 @@ window.__ModuleLoader__.load({
       }
       const listeners = new Set()
       let draft = new Map()
-      let baseline
+      let baselineRevision
       let saving = false
       let failed = false
       let current
@@ -628,37 +626,38 @@ window.__ModuleLoader__.load({
         if (staged === undefined) {
           return { text: spec.format(layerValue('value', key)), overridden: stored(key), invalid: false }
         }
-        const parsed = staged.clear ? { kind: 'clear' } : spec.parse(staged.text)
         return {
           text: staged.text,
-          overridden: parsed !== undefined && parsed.kind === 'set',
-          invalid: parsed === undefined,
+          overridden: staged.parsed?.kind === 'set',
+          invalid: staged.parsed === undefined,
         }
       }
 
       function plan() {
-        const entries = []
+        const ops = []
         let invalid = false
-        for (const [key, staged] of draft) {
-          const spec = specs[key]
-          if (staged.clear) {
-            if (stored(key)) entries.push({ key, op: { op: 'unset', path: [key] } })
-            continue
-          }
-          if (staged.text === spec.format(layerValue('value', key))) continue
-          const parsed = spec.parse(staged.text)
-          if (parsed === undefined) {
-            invalid = true
-            entries.push({ key })
-            continue
-          }
-          if (parsed.kind === 'clear') {
-            if (stored(key)) entries.push({ key, op: { op: 'unset', path: [key] } })
-          } else {
-            entries.push({ key, op: { op: 'set', path: [key], value: parsed.value } })
-          }
+        for (const { parsed, op } of draft.values()) {
+          if (parsed === undefined) invalid = true
+          if (op !== undefined) ops.push(op)
         }
-        return { entries, invalid }
+        return { ops, invalid }
+      }
+
+      function stage(key, text, parsed, reset = false) {
+        const unchanged = text === specs[key].format(layerValue('value', key))
+        if (reset ? !stored(key) : unchanged) {
+          draft.delete(key)
+        } else {
+          let op
+          if (parsed?.kind === 'set') op = { op: 'set', path: [key], value: parsed.value }
+          if (parsed?.kind === 'clear' && stored(key)) op = { op: 'unset', path: [key] }
+          draft.set(key, { text, parsed, op })
+        }
+        const pending = plan()
+        if (pending.ops.length > 0 || pending.invalid) baselineRevision ??= snapshot().revision
+        else baselineRevision = undefined
+        failed = false
+        publish()
       }
 
       function shell() {
@@ -668,7 +667,7 @@ window.__ModuleLoader__.load({
           status: view.status,
           available: view.status === 'ready',
           writable: view.writable === true,
-          dirty: pending.entries.length > 0,
+          dirty: pending.ops.length > 0 || pending.invalid,
           invalid: pending.invalid,
           saving,
           failed,
@@ -707,40 +706,34 @@ window.__ModuleLoader__.load({
         },
         field: fieldState,
         edit(key, text) {
-          if (specs[key] === undefined) return
-          if (baseline === undefined) baseline = snapshot()
-          draft.set(key, { text: String(text), clear: false })
-          failed = false
-          publish()
+          const spec = specs[key]
+          if (spec === undefined) return
+          const input = String(text)
+          stage(key, input, spec.parse(input))
         },
         reset(key) {
           const spec = specs[key]
           if (spec === undefined) return
-          if (baseline === undefined) baseline = snapshot()
-          draft.set(key, { text: spec.format(layerValue('base', key)), clear: true })
-          failed = false
-          publish()
+          stage(key, spec.format(layerValue('base', key)), { kind: 'clear' }, true)
         },
         discard() {
           if (draft.size === 0 && !failed) return
           draft = new Map()
-          baseline = undefined
+          baselineRevision = undefined
           failed = false
           publish()
         },
         async save() {
           const pending = plan()
-          if (pending.entries.length === 0 || saving || snapshot().writable !== true || pending.invalid) return
-          const ops = []
-          for (const entry of pending.entries) if (entry.op !== undefined) ops.push(entry.op)
+          if (pending.ops.length === 0 || saving || snapshot().writable !== true || pending.invalid) return
           saving = true
           failed = false
           publish()
           try {
-            const accepted = await form.mutate(ops, baseline === undefined ? undefined : baseline.revision)
+            const accepted = await form.mutate(pending.ops, baselineRevision)
             if (accepted) {
               draft = new Map()
-              baseline = undefined
+              baselineRevision = undefined
             }
             failed = !accepted
           } catch (error) {

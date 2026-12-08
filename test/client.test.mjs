@@ -96,21 +96,26 @@ function fakeContext({ withJobs = false, withCommandEntry = false, withConfigFor
   }
   const configListeners = new Set()
   const configForm = {
-    getSnapshot: () => configFormsState,
+    getSnapshot: () => ({ ...configFormsState }),
     subscribe: (listener) => {
       configListeners.add(listener)
       return () => configListeners.delete(listener)
     },
     async mutate(ops, revision) {
       configRequests.push({ ops, revision })
+      if (revision !== configFormsState.revision) return false
       for (const op of ops) {
         const key = op.path[0]
         if (op.op === 'set') {
           configFormsState.value[key] = op.value
           configFormsState.user[key] = op.value
         } else {
-          delete configFormsState.value[key]
           delete configFormsState.user[key]
+          if (Object.hasOwn(configFormsState.base, key)) {
+            configFormsState.value[key] = configFormsState.base[key]
+          } else {
+            delete configFormsState.value[key]
+          }
         }
       }
       configFormsState.revision += 1
@@ -565,6 +570,59 @@ test('the settings controller stages one atomic save with the read revision', as
   assert.equal(state.shell.dirty, false)
   assert.equal(state.fields.commandName.text, 'flow')
   assert.equal(state.fields.maxConcurrency.text, '3')
+})
+
+test('clearing the subagent model saves an empty override until explicitly reset', async () => {
+  const { module: client } = loadClient()
+  const { configForm, configRequests } = fakeContext()
+  const profile = configForm.getSnapshot()
+  profile.base.subagentModel = 'provider/base-model'
+  profile.value.subagentModel = profile.base.subagentModel
+  const controller = client.__createSettingsController(configForm)
+
+  controller.edit('subagentModel', '')
+  assert.equal(controller.store.getSnapshot().shell.dirty, true)
+  await controller.save()
+  assert.equal(profile.user.subagentModel, '')
+
+  controller.edit('subagentModel', 'provider/override-model')
+  await controller.save()
+  controller.edit('subagentModel', '')
+  await controller.save()
+  assert.equal(profile.user.subagentModel, '')
+
+  controller.reset('subagentModel')
+  await controller.save()
+  assert.deepEqual(Array.from(configRequests, ({ ops }) => ops[0].op), ['set', 'set', 'set', 'unset'])
+  assert.equal(Object.hasOwn(profile.user, 'subagentModel'), false)
+  assert.equal(profile.value.subagentModel, 'provider/base-model')
+})
+
+test('reverting the last pending setting releases its revision while real edits stay fenced', async () => {
+  const { module: client } = loadClient()
+  const { configForm, configRequests } = fakeContext()
+  const controller = client.__createSettingsController(configForm)
+
+  controller.edit('commandName', 'flow')
+  controller.edit('commandName', 'workflow')
+  assert.equal(controller.store.getSnapshot().shell.dirty, false)
+  await configForm.mutate([{ op: 'set', path: ['notifyOnSettle'], value: false }], 7)
+
+  controller.edit('maxConcurrency', '3')
+  await controller.save()
+  assert.equal(configRequests.at(-1).revision, 8)
+  assert.equal(controller.store.getSnapshot().fields.maxConcurrency.text, '3')
+  assert.equal(controller.store.getSnapshot().shell.dirty, false)
+
+  controller.edit('maxConcurrency', '4')
+  controller.edit('commandName', 'flow')
+  controller.edit('commandName', 'workflow')
+  await configForm.mutate([{ op: 'set', path: ['commandName'], value: 'other-flow' }], 9)
+  assert.equal(controller.store.getSnapshot().fields.commandName.text, 'other-flow')
+  await controller.save()
+  assert.equal(configRequests.at(-1).revision, 9)
+  assert.equal(controller.store.getSnapshot().shell.failed, true)
+  assert.equal(configForm.getSnapshot().value.maxConcurrency, 3)
 })
 
 test('the settings panel renders native-styled controls, override state, and a summary', () => {

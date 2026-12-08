@@ -8,7 +8,7 @@
 - 第一版能力：`/workflow` 斜杠命令 → 作者合约加载 → `create_workflow` 编译（strict + facade 单源 + 15 类静态诊断）→ 确认（问题卡片或对话确认）→ 后台 job 运行（真实子代理、`world.run`、`files`/`git`、`report`、`artifact.file/markdown`、`phase`、`log`、`channel`/`future`）→ 落定通知；运行中 `fill_workflow_hole` 生长（同 run、journal 重放）；运行面板（输入框药丸：阶段时间轴/责任人 chip/阶段详情右侧标签页/artifact 清单/折叠 log，数据来自 client jobs 服务与带标签进度行）、`eval_workflow_snippet` 试车台、`save_workflow`/`list_saved_workflows` 保存库（含 `create_workflow {saved}`）、`amend_workflow` 修订（前代 superseded、导入缓存、新 run id + `resumedFrom`、`script_unchanged`、原地调参）；escalation（`escalate_workflow_question` / `resolve_workflow_question`、三次上限、无超时、快照兜底）；`get/list/resume/stop` 查询与控制；插件详情页内联设置区（7 个实时设置项，位于「包含的组件」上方）。
 - 决策落定：`docs/decisions-mvp.md`（D1–D14）记录技术栈、确认窗、沙箱、journal、存储、子代理、通知、设置项与 MVP 边界；决策日志追加 D-003。
 - 覆盖表：`docs/mvp-coverage.md` 逐条对照 PRD 的 FR/UI/NFR/AC，明确 ✔ / ◐ / ✗。
-- 验证：`npm test` 现为 90 项全通过（含编译诊断、journal 重放、hole、artifact、宿主闭环、amend/escalation、阶段时间轴与阶段详情、原生命令行与入口回退、内联设置注册与原子保存）；`npm run typecheck` 通过；实机冒烟结果见下节。
+- 验证：`npm test` 现为 92 项全通过（含编译诊断、journal 重放、hole、artifact、宿主闭环、amend/escalation、阶段时间轴与阶段详情、原生命令行与入口回退、内联设置注册与原子保存）；`npm run typecheck` 通过；实机冒烟结果见下节。
 
 ## 插件设置内联（2026-12-08）<!-- task:inline-plugin-settings -->
 
@@ -17,6 +17,12 @@
 - 表单模型：在 `configForms` 的共享表单上暂存编辑，首次编辑记录 revision；保存时一次 `mutate` 提交所有变更并带该 revision，并发修改会被宿主拒绝而不是覆盖。文本/数字字段做本地校验（并发 1–8 整数），选择与开关使用原生控件；覆盖字段显示「已覆盖 / 恢复默认」。
 - 降级：客户端没有 `configForms`、没有 `whileServed`，或宿主未服务命名空间时不注册空设置区；配置仍可改 profile 的 `cordis.patch.yml`。原生组件缺失时保留同布局的 fallback 表单（保存/还原可用）。
 - 验证：`npm test` 90/90（新增 bundle 注册、命名空间等待、控制器原子保存/revision fence、原生组件与 fallback 渲染用例）；`npm run typecheck` 通过；用真实 `client.js` + 原生组件 stub 在 Chromium 暗色下渲染默认、已修改、校验失败三态（预览图未入库，`.tmp/preview/`）。**待实机复验**：重启 App 或重载 dynamic-workflow 行后打开插件详情页，核对设置区在「包含的组件」上方、该行无 chevron/不可点击、7 项齐全，保存后落进 profile 的 `cordis.patch.yml`。
+
+### PR #7 审查修复（2026-12-08）
+
+- 清空子代理模型会保存空字符串，让工作流继承会话模型。「恢复默认」会移除用户覆盖，让基础层配置重新生效。
+- 将字段改回当前值时移除该字段草稿。没有其他待保存或待纠正的编辑时，释放旧 revision。仍有编辑时保留原 revision，避免并发写入覆盖宿主配置。
+- `npm test` 92/92、构建、类型检查和计划画布校验通过。回归测试覆盖基础层有模型时清空、已有覆盖时清空、恢复默认，以及撤销编辑后的保存和保留编辑时的并发拒绝。待在 DSH 实机复验 profile 写入。
 
 ## 实机验证
 
