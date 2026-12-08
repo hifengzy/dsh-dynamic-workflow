@@ -1,6 +1,7 @@
 # dsh-dynamic-workflow · Dynamic Workflows for DeepSeek Harness
 
 [![npm version](https://img.shields.io/npm/v/dsh-dynamic-workflow.svg)](https://www.npmjs.com/package/dsh-dynamic-workflow)
+[![npm downloads](https://img.shields.io/npm/dm/dsh-dynamic-workflow.svg)](https://www.npmjs.com/package/dsh-dynamic-workflow)
 [![license](https://img.shields.io/npm/l/dsh-dynamic-workflow.svg)](LICENSE)
 [![DeepSeek Harness](https://img.shields.io/badge/DeepSeek%20Harness-0.2.2-4c7dff.svg)](https://deepseek.com)
 [![engine](https://img.shields.io/badge/engine-node%3Avm%20sandbox-2e9e5b.svg)](docs/decisions-mvp.md)
@@ -22,6 +23,15 @@ In the Web client the `/` menu shows the same native face as DSH's built-in
 commands: a workflow glyph, the Chinese title **工作流**, the English alias
 `workflow`, and a short right-aligned summary. On hosts without the Web client
 the same `/workflow` command remains registered on the Host.
+
+## What it looks like
+
+|  |  |
+|:---:|:---:|
+| [![The workflow command in the slash menu](assets/screenshots/slash-command.png)](assets/screenshots/slash-command.png) | [![The workflow confirmation card](assets/screenshots/workflow-confirmation.png)](assets/screenshots/workflow-confirmation.png) |
+| **Slash command** — 工作流 · workflow in the / menu | **Confirmation gate** — phases, commands, and artifacts |
+| [![The live workflow run panel](assets/screenshots/run-panel.png)](assets/screenshots/run-panel.png) | [![The plugin settings card](assets/screenshots/plugin-settings.png)](assets/screenshots/plugin-settings.png) |
+| **Live run** — phase timeline and responsible agents | **Settings** — command entry, confirmation mode, concurrency, model, notifications |
 
 ---
 

@@ -1,6 +1,7 @@
 # dsh-dynamic-workflow · DeepSeek Harness 动态工作流
 
 [![npm version](https://img.shields.io/npm/v/dsh-dynamic-workflow.svg)](https://www.npmjs.com/package/dsh-dynamic-workflow)
+[![npm downloads](https://img.shields.io/npm/dm/dsh-dynamic-workflow.svg)](https://www.npmjs.com/package/dsh-dynamic-workflow)
 [![license](https://img.shields.io/npm/l/dsh-dynamic-workflow.svg)](LICENSE)
 [![DeepSeek Harness](https://img.shields.io/badge/DeepSeek%20Harness-0.2.2-4c7dff.svg)](https://deepseek.com)
 [![engine](https://img.shields.io/badge/engine-node%3Avm%20sandbox-2e9e5b.svg)](docs/decisions-mvp.md)
@@ -15,6 +16,15 @@
 ```
 
 在 Web 客户端里，`/` 菜单使用与 DSH 原生命令一致的面：工作流图形图标、中文标题「工作流」、英文别名 `workflow`，以及右对齐的短说明。没有 Web 客户端的宿主仍注册同一个 `/workflow` Host 命令。
+
+## 界面截图
+
+|  |  |
+|:---:|:---:|
+| [![斜杠命令菜单里的工作流行](assets/screenshots/slash-command.png)](assets/screenshots/slash-command.png) | [![工作流确认卡](assets/screenshots/workflow-confirmation.png)](assets/screenshots/workflow-confirmation.png) |
+| **斜杠命令** — / 菜单里的「工作流 · workflow」行 | **确认门控** — 阶段计划、命令与产物 |
+| [![运行中的工作流面板](assets/screenshots/run-panel.png)](assets/screenshots/run-panel.png) | [![插件设置卡片](assets/screenshots/plugin-settings.png)](assets/screenshots/plugin-settings.png) |
+| **运行面板** — 阶段时间轴、责任人 | **插件设置** — 命令入口、确认方式、并发、模型与通知 |
 
 ---
 
